@@ -30,13 +30,14 @@ export function Accounts({
 }: {
   desk: Desk;
   busy: boolean;
-  find: (token: string) => Promise<Page[]>;
+  find: (token: string, pageId?: string) => Promise<Page[]>;
   save: (data: Record<string, unknown>) => Promise<string | undefined>;
 }) {
   const fb = desk.facebook;
   const admin = desk.me.role === "Admin";
   const linked = !!fb.page_id;
   const [step, show] = useState<"idle" | "token" | "choose" | "remove">("idle");
+  const [direct, setDirect] = useState(false);
   const [list, setList] = useState<Page[]>([]);
   const [choice, pick] = useState("");
   const [pending, setPending] = useState(false);
@@ -48,6 +49,11 @@ export function Accounts({
     window.location.hostname === "127.0.0.1" &&
     window.location.protocol === "http:";
   const disabled = busy || pending;
+  function begin(byId: boolean) {
+    reset();
+    setDirect(byId);
+    show("token");
+  }
   function reset() {
     token.current = "";
     setList([]);
@@ -59,7 +65,7 @@ export function Accounts({
     if (step !== "choose") return;
     const timer = setTimeout(() => {
       reset();
-      setError("Selection expired. Find Pages again.");
+      setError("Selection expired. Start again with a fresh user token.");
     }, 300000);
     return () => {
       clearTimeout(timer);
@@ -71,19 +77,20 @@ export function Accounts({
     revision: fb.revision,
     pageId: fb.page_id,
   });
-  async function search(value: string) {
+  async function search(value: string, pageId?: string) {
     if (disabled) return;
     setError("");
     setPending(true);
     try {
-      const pages = await find(value);
+      const pages = await find(value, pageId);
       const eligible = pages.filter((p) => !linked || p.id === fb.page_id);
       if (!eligible.length)
         throw new Error(
-          "The connected Page is missing. Check Page access before reconnecting.",
+          "The connected Page is missing. Try reconnecting by Page ID.",
         );
       token.current = value;
       setList(eligible);
+      if (pageId) pick(pageId);
       show("choose");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not find Pages.");
@@ -175,13 +182,16 @@ export function Accounts({
                     <button
                       className="primary"
                       disabled={disabled || !fb.ready}
-                      onClick={() => {
-                        setError("");
-                        show("token");
-                      }}
+                      onClick={() => begin(false)}
                     >
                       <Link2 />
                       {linked ? "Reconnect" : "Connect Facebook"}
+                    </button>
+                    <button
+                      disabled={disabled || !fb.ready}
+                      onClick={() => begin(true)}
+                    >
+                      {linked ? "Reconnect by Page ID" : "Connect by Page ID"}
                     </button>
                     {linked && (
                       <button
@@ -203,15 +213,45 @@ export function Accounts({
                     autoComplete="off"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const input = e.currentTarget.querySelector("input")!;
+                      const form = e.currentTarget;
+                      const input =
+                        form.querySelector<HTMLInputElement>(
+                          '[name="userToken"]',
+                        )!;
+                      const pageId = direct
+                        ? form.querySelector<HTMLInputElement>(
+                            '[name="pageId"]',
+                          )!.value
+                        : undefined;
                       const value = input.value.trim();
                       input.value = "";
-                      void search(value);
+                      void search(value, pageId);
                     }}
                   >
+                    {direct && (
+                      <label>
+                        Facebook Page ID
+                        <input
+                          name="pageId"
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          pattern="[0-9]{1,32}"
+                          title="Enter the numeric Facebook Page ID"
+                          defaultValue={fb.page_id ?? "113748470807318"}
+                          readOnly={linked}
+                          disabled={disabled}
+                        />
+                        <small>
+                          Use the ID shown under the Page name in Meta Business
+                          Suite.
+                        </small>
+                      </label>
+                    )}
                     <label>
                       Temporary user access token
                       <input
+                        name="userToken"
                         type="password"
                         autoComplete="off"
                         spellCheck={false}
@@ -223,16 +263,31 @@ export function Accounts({
                       />
                     </label>
                     <small>
-                      Use your own Meta app. The Hub asks Meta for managed Pages
-                      and keeps this token in memory only during selection.
-                      Never enter your Facebook password.
+                      Paste a User Access Token from your Meta app. The Hub
+                      keeps it in memory during selection. Never enter a Page
+                      token or Facebook password.
                     </small>
                     <div className="row">
                       <button type="button" disabled={disabled} onClick={reset}>
                         Cancel
                       </button>
+                      {!direct && (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => setDirect(true)}
+                        >
+                          Connect by Page ID
+                        </button>
+                      )}
                       <button className="primary" disabled={disabled}>
-                        {pending ? "Finding Pages…" : "Find Pages"}
+                        {direct
+                          ? pending
+                            ? "Checking Page…"
+                            : "Find Page by ID"
+                          : pending
+                            ? "Finding Pages…"
+                            : "Find Pages"}
                       </button>
                     </div>
                   </form>
@@ -244,7 +299,9 @@ export function Accounts({
                       e.preventDefault();
                       if (disabled || !chosen || !token.current) return;
                       const data = {
-                        ...action("facebookConnect"),
+                        ...action(
+                          direct ? "facebookConnectById" : "facebookConnect",
+                        ),
                         pageId: chosen.id,
                         token: token.current,
                       };
@@ -252,22 +309,24 @@ export function Accounts({
                       void save(data);
                     }}
                   >
-                    <label>
-                      Choose the Samiti Page
-                      <select
-                        required
-                        value={choice}
-                        disabled={disabled}
-                        onChange={(e) => pick(e.target.value)}
-                      >
-                        <option value="">Select a Page</option>
-                        {list.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} · {p.id}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    {!direct && (
+                      <label>
+                        Choose the Samiti Page
+                        <select
+                          required
+                          value={choice}
+                          disabled={disabled}
+                          onChange={(e) => pick(e.target.value)}
+                        >
+                          <option value="">Select a Page</option>
+                          {list.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} · {p.id}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     {chosen && (
                       <strong>
                         {chosen.name} · Page ID {chosen.id}
@@ -278,6 +337,15 @@ export function Accounts({
                       saves its encrypted Page token. Selection expires in 5
                       minutes.
                     </small>
+                    {!direct && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => begin(true)}
+                      >
+                        Page missing? Connect by Page ID
+                      </button>
+                    )}
                     <div className="row">
                       <button type="button" onClick={reset}>
                         Cancel
@@ -372,9 +440,10 @@ export function Accounts({
               Page.
             </li>
             <li>
-              Use Connect Facebook or Reconnect here, paste the token privately,
-              then find and confirm your Page. Keep tokens out of messages and
-              screenshots.
+              Choose Connect by Page ID to look up the Samiti Page directly, or
+              Connect Facebook to browse managed Pages. Paste the user token
+              privately. Confirm the Page name and ID before saving. Keep tokens
+              out of messages and screenshots.
             </li>
           </ol>
           <small>

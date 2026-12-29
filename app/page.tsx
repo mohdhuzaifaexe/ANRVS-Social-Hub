@@ -964,8 +964,12 @@ export default function Home() {
             key={desk.facebook.revision}
             desk={desk}
             busy={busy}
-            find={async (token) => {
-              const response = await request({ action: "facebookFind", token });
+            find={async (token, pageId) => {
+              const response = await request({
+                action: pageId === undefined ? "facebookFind" : "facebookFindById",
+                pageId,
+                token,
+              });
               if (response.signedOut) {
                 setDesk(null);
                 go(0);

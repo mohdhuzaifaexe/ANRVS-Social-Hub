@@ -67,8 +67,9 @@ const credential = z
   .string()
   .trim()
   .regex(/^[!-~]{10,16384}$/);
+const grantSchema = pageSchema.extend({ access_token: z.string().optional() });
 const listSchema = z.object({
-  data: z.array(pageSchema.extend({ access_token: z.string().optional() })),
+  data: z.array(grantSchema),
   paging: z
     .object({
       next: z.string().optional(),
@@ -83,12 +84,13 @@ const transient = () =>
   );
 
 function readGraph(
-  path: "me" | "me/accounts",
+  path: string,
   fields: string,
   token: string,
   deadline: number,
   after?: string,
 ): Promise<unknown> {
+  if (path !== "me" && path !== "me/accounts") idSchema.parse(path);
   const url = new URL("https://graph.facebook.com/v27.0/" + path);
   url.searchParams.set("fields", fields);
   if (path === "me/accounts") url.searchParams.set("limit", "100");
@@ -211,7 +213,7 @@ async function pages(
     );
   if (!result.length)
     throw new PageError(
-      "No Pages found. Check pages_show_list and select the Samiti Page when authorizing.",
+      "No Pages found. Try Connect by Page ID or check your Facebook permissions.",
     );
   return { result, access: null };
 }
@@ -233,6 +235,30 @@ async function verify(
     );
   return data.data.name;
 }
+// A managed Page can be absent from /me/accounts. Never trust a name or
+// credential supplied by the browser as proof of Page access.
+async function directPage(
+  id: string,
+  userToken: string,
+  read: ReadGraph,
+  deadline: number,
+) {
+  const response = grantSchema.safeParse(
+    await read(id, "id,name,access_token", userToken, deadline),
+  );
+  if (!response.success) throw transient();
+  if (response.data.id !== id)
+    throw new PageError("Facebook returned a different Page ID.", 409);
+  const access = credential.safeParse(response.data.access_token);
+  if (!access.success || access.data === userToken)
+    throw new PageError(
+      "No Page token was granted. Check the Page ID, your Page access and app permissions.",
+      403,
+    );
+  const name = await verify(id, access.data, read, deadline);
+  return { name, access: access.data };
+}
+
 export async function facebookStatus(c: PoolClient) {
   const { rows } = await c.query(
     "SELECT page_id,name,status,verified,checked,revision FROM facebook_connection WHERE slot=1",
@@ -251,11 +277,24 @@ export async function facebookAction(
   const action = z
     .enum([
       "facebookFind",
+      "facebookFindById",
+      "facebookConnectById",
       "facebookConnect",
       "facebookCheck",
       "facebookDisconnect",
     ])
     .parse(input.action);
+  if (action === "facebookFindById") {
+    key();
+    const id = idSchema.parse(input.pageId);
+    const { name } = await directPage(
+      id,
+      credential.parse(input.token),
+      read,
+      deadline,
+    );
+    return { pages: [{ id, name }] };
+  }
   if (action === "facebookFind") {
     key();
     const { result } = await pages(
@@ -285,16 +324,20 @@ export async function facebookAction(
       label,
     ]);
   };
-  if (action === "facebookConnect") {
+  if (action === "facebookConnect" || action === "facebookConnectById") {
     key();
-    const { access } = await pages(
-      credential.parse(input.token),
-      read,
-      deadline,
-      id,
-    );
-    if (!access) throw transient();
-    const name = await verify(id, access, read, deadline);
+    const token = credential.parse(input.token);
+    let name: string;
+    let access: string;
+    if (action === "facebookConnectById") {
+      // Repeat the lookup at confirmation. Never reuse a preview credential.
+      ({ name, access } = await directPage(id, token, read, deadline));
+    } else {
+      const listed = await pages(token, read, deadline, id);
+      if (!listed.access) throw transient();
+      access = listed.access;
+      name = await verify(id, access, read, deadline);
+    }
     await c.query(
       "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
       [id, name, sealPageToken(id, access)],

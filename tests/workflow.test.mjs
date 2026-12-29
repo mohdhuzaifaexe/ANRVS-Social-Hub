@@ -55,7 +55,7 @@ test(
       assert.equal(state.secret, undefined);
       assert.equal(state.page_id, null);
       for (const member of [viewer, creator, reviewer]) {
-        for (const action of ["facebookFind", "facebookConnect", "facebookCheck", "facebookDisconnect"])
+        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookDisconnect"])
           await call(member, { action }, 403);
       }
       await call(admin, { action: "facebookCheck", pageId: "1", revision: state.revision }, 409);

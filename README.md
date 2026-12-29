@@ -202,3 +202,13 @@ This local development pilot connects one managed Facebook Page. The admin uses 
 If the list is empty or Meta refuses access, check the app role, selected Page and read permissions. Grant access to fewer Pages if the list is too large. The Hub follows up to ten pages of results and times out after twelve seconds per action. Invalid or expired authorization may require a fresh token.
 
 See the Meta [Explorer guide](https://developers.facebook.com/docs/graph-api/guides/explorer/), [User Accounts](https://developers.facebook.com/docs/graph-api/reference/user/accounts/), [permissions](https://developers.facebook.com/docs/permissions/), [Page tokens](https://developers.facebook.com/docs/facebook-login/guides/access-tokens/).
+
+## ANRVS-011A • Connect by Page ID
+
+Apply after ANRVS-011. Restart the local Hub. No dependency or database changes are required.
+
+1. If the list omits the Samiti Page, choose **Social accounts → Connect by Page ID** as an admin. Check the prefilled ID `113748470807318` against the Page in Meta Business Suite. Use the Facebook Page ID, not the business portfolio ID.
+2. Paste a temporary **User Access Token** from the same app and Facebook profile that can access this Page. Choose **Find Page by ID**. Confirm the returned name and ID, then select **Confirm Page**. Cancel if they are unexpected.
+3. Use **Check access** to verify the saved connection. Choose **Reconnect by Page ID** with a fresh user token if access expires. Reconnecting keeps the current Page ID fixed.
+
+This alternative to the list uses Meta's [direct Page lookup](https://www.postman.com/meta/facebook/http-request/23987686-3140b0f8-248a-4107-87ae-f321759ac3c7). During preview and again on confirmation, the server requests a Page token for the numeric ID and matches its /me identity to that ID. Preview returns only the verified name and ID. Only confirmation saves the encrypted Page token. Missing permissions and identity mismatches stop the connection. This verifies identity only. Publishing and replies remain manual.

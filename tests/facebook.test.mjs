@@ -69,6 +69,8 @@ test("admin access is checked before calling Meta", async () => {
   for (const role of ["Viewer", "Creator", "Reviewer"]) {
     for (const action of [
       "facebookFind",
+      "facebookFindById",
+      "facebookConnectById",
       "facebookConnect",
       "facebookCheck",
       "facebookDisconnect",
@@ -144,4 +146,114 @@ test("Page selection, encryption, expiry, stale changes and disconnect", async (
   );
   assert.equal(db.row.secret, null);
   assert.doesNotMatch(JSON.stringify(db.events), /token-for-test/);
+});
+
+const preview = { ...input, action: "facebookFindById" };
+const confirm = { ...input, action: "facebookConnectById" };
+function directGraph(path, fields, bearer) {
+  if (path === "me") {
+    assert.equal(fields, "id,name");
+    assert.equal(bearer, access);
+    return page;
+  }
+  assert.equal(path, page.id);
+  assert.equal(fields, "id,name,access_token");
+  assert.equal(bearer, token);
+  return { ...page, access_token: access };
+}
+
+test("direct Page lookup skips the list, verifies twice and stores only the confirmed Page credential", async () => {
+  process.env.ANRVS_SOCIAL_KEY = randomBytes(32).toString("hex");
+  const db = store();
+  const calls = [];
+  const read = (...args) => {
+    calls.push(args[0]);
+    return directGraph(...args);
+  };
+  const result = await facebookAction(db, admin, preview, read);
+  assert.deepEqual(result, { pages: [page] });
+  assert.equal(db.row.secret, null);
+  assert.deepEqual(db.events, []);
+  const saved = await facebookAction(db, admin, confirm, read);
+  assert.deepEqual(calls, [page.id, "me", page.id, "me"]);
+  assert.equal(db.row.page_id, page.id);
+  assert.ok(Buffer.isBuffer(db.row.secret));
+  assert.equal(db.row.secret.includes(access), false);
+  await facebookAction(
+    db,
+    admin,
+    { ...input, action: "facebookCheck", revision: 2 },
+    read,
+  );
+  assert.equal(db.row.status, "Verified");
+  assert.doesNotMatch(
+    JSON.stringify([saved, db.events, await facebookStatus(db)]),
+    /token-for-test/,
+  );
+  await assert.rejects(
+    facebookAction(db, admin, confirm, () => assert.fail()),
+    /changed/,
+  );
+  await assert.rejects(
+    facebookAction(db, admin, { ...confirm, revision: 3, pageId: "123" }, () =>
+      assert.fail(),
+    ),
+    /Disconnect/,
+  );
+  await facebookAction(db, admin, { ...confirm, revision: 3 }, read);
+  assert.equal(db.row.revision, 4);
+});
+
+test("direct preview and confirmation reject malformed IDs before contacting Meta", async () => {
+  process.env.ANRVS_SOCIAL_KEY = randomBytes(32).toString("hex");
+  for (const request of [preview, confirm]) {
+    for (const pageId of [
+      "",
+      "me",
+      "123/other",
+      "23?fields=name",
+      "1".repeat(33),
+      123,
+    ]) {
+      await assert.rejects(
+        facebookAction(store(), admin, { ...request, pageId }, () =>
+          assert.fail(),
+        ),
+        (e) => e.name === "ZodError",
+      );
+    }
+  }
+});
+
+test("direct lookup fails closed on a missing grant, wrong Page, token reuse or lost access", async () => {
+  process.env.ANRVS_SOCIAL_KEY = randomBytes(32).toString("hex");
+  const db = store();
+  for (const request of [preview, confirm]) {
+    for (const [read, status] of [
+      [() => page, 403],
+      [() => ({ ...page, access_token: token }), 403],
+      [() => ({ ...page, id: "123", access_token: access }), 409],
+      [() => ({ ...page, access_token: "" }), 403],
+      [
+        (...args) =>
+          args[0] === "me" ? { ...page, id: "123" } : directGraph(...args),
+        409,
+      ],
+    ]) {
+      await assert.rejects(
+        facebookAction(db, admin, request, read),
+        (e) => e.status === status,
+      );
+    }
+  }
+  await facebookAction(db, admin, preview, directGraph);
+  await assert.rejects(
+    facebookAction(db, admin, confirm, () => {
+      throw new PageError("Expired", 400);
+    }),
+    /Expired/,
+  );
+  assert.equal(db.row.secret, null);
+  assert.equal(db.row.revision, 1);
+  assert.deepEqual(db.events, []);
 });
