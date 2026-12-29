@@ -10,7 +10,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { FacebookFeed } from "./facebook-feed";
-import type { Desk } from "../lib/desk";
+import type { Desk, Item, Draft } from "../lib/desk";
 
 type Page = { id: string; name: string };
 function when(iso: string | null) {
@@ -27,9 +27,13 @@ export function Accounts({
   desk,
   busy,
   find,
+  compose,
+  open,
   save,
 }: {
   desk: Desk;
+  compose: (draft: Draft) => void;
+  open: (item: Item) => void;
   busy: boolean;
   find: (token: string, pageId?: string) => Promise<Page[]>;
   save: (data: Record<string, unknown>) => Promise<string | undefined>;
@@ -364,7 +368,7 @@ export function Accounts({
                   <div className="fb-step">
                     <strong>Disconnect {fb.name}?</strong>
                     <p>
-                      This removes the stored Page token and synced feed from
+                      This removes the stored Page token, feed and comment snapshots from
                       the Hub. It leaves drafts and Facebook posts unchanged. To
                       revoke the app’s access on Facebook, also remove it in
                       Facebook settings.
@@ -394,8 +398,8 @@ export function Accounts({
         <div className="account-info">
           <ShieldCheck />
           <span>
-            Sync reads published Page posts. Publishing and replies remain
-            manual. The Hub does not import individual comments.
+            Admins can sync posts and selected comment threads for the team.
+            Publishing and replies remain manual.
           </span>
         </div>
       </section>
@@ -413,7 +417,10 @@ export function Accounts({
       </section>
       {linked && (
         <FacebookFeed
-          fb={fb}
+          desk={desk}
+          compose={compose}
+          open={open}
+          syncComments={(postId) => save({ ...action("facebookComments"), postId })}
           canSync={admin && local}
           busy={disabled || step !== "idle"}
           sync={() => save(action("facebookSync"))}
@@ -446,8 +453,8 @@ export function Accounts({
               </a>
               , select that app and generate a user token with{" "}
               <code>pages_show_list</code> and{" "}
-              <code>pages_read_engagement</code>. Grant access to the Samiti
-              Page.
+              <code>pages_read_engagement</code>. For the comments inbox, also
+              request <code>pages_read_user_content</code>. Grant access to the Samiti Page.
             </li>
             <li>
               Choose Connect by Page ID to look up the Samiti Page directly, or

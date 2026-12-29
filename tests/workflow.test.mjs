@@ -56,12 +56,16 @@ test(
       assert.equal(state.page_id, null);
       assert.equal(state.synced, null);
       assert.equal(state.feed, undefined);
+      assert.equal(state.comment_threads, undefined);
+      const commentsURL = base + "/api/hub?facebookThread=1_2&revision=" + state.revision;
+      assert.equal((await fetch(commentsURL)).status, 401);
+      assert.equal((await fetch(commentsURL, {headers: {cookie:creator}})).status, 409);
       const feedURL = base + "/api/hub?facebookFeed=" + state.revision;
       assert.equal((await fetch(feedURL)).status, 401);
       assert.equal((await fetch(feedURL, {headers: { cookie: viewer }})).status, 409);
       await call(admin, { action: "facebookSync", pageId: "1", revision: state.revision }, 409);
       for (const member of [viewer, creator, reviewer]) {
-        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookDisconnect"])
+        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookComments", "facebookDisconnect"])
           await call(member, { action }, 403);
       }
       await call(admin, { action: "facebookCheck", pageId: "1", revision: state.revision }, 409);
@@ -76,6 +80,13 @@ test(
       platform: "Facebook",
       source: "",
     };
+    await t.test("an unverified comment cannot be linked to a team draft", async () => {
+      const linked = { ...draft, facebook_comment: "1:1_2:2_3" };
+      await call(creator, { action: "create", draft: linked }, 409);
+      await call(creator, { action: "create", draft: { ...linked, platform:"X" } }, 400);
+      await call(creator, { action: "create", draft: { ...linked, kind:"Post" } }, 400);
+      await call(viewer, { action: "create", draft: linked }, 403);
+    });
     const sample = {
       action: "addStation",
       name: "Test " + random().slice(0, 10),

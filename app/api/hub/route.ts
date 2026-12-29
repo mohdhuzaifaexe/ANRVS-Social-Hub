@@ -3,6 +3,8 @@ import { Pool, type PoolClient } from "pg";
 import {
   facebookAction,
   facebookStatus,
+  savedComments,
+  checkComment,
   PageError,
 } from "../../../lib/facebook";
 import { z } from "zod";
@@ -68,6 +70,7 @@ const url = z
     "Use an HTTPS link without credentials.",
   );
 const draft = z.object({
+  facebook_comment: z.string().regex(/^\d{1,32}:\d{1,32}(?:_\d{1,32})?:\d{1,32}(?:_\d{1,32})?$/).nullish(),
   images: z.array(assetId).max(4).optional(),
   kind: z.enum(["Post", "Reply"]),
   platform: z.enum(platforms),
@@ -203,6 +206,8 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
       );
     if ((e as { code?: string }).code === "23505") {
       const field = (e as { constraint?: string }).constraint;
+      if (field === "items_facebook_comment")
+        return json({ error: "A teammate already drafted a reply. Refresh to open it." }, 409);
       if (field === "items_group_platform")
         return json(
           { error: "That platform already has a version. Refresh to open it." },
@@ -275,6 +280,9 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
+    const post = req.nextUrl.searchParams.get("facebookThread");
+    if (post !== null)
+      return json(await savedComments(c, post, req.nextUrl.searchParams.get("revision")));
     if (req.nextUrl.searchParams.has("facebookFeed")) {
       const { rows } = await c.query(
         "SELECT feed FROM facebook_connection WHERE slot=1 AND page_id IS NOT NULL AND revision::text=$1",
@@ -824,11 +832,14 @@ export async function POST(req: NextRequest) {
         d.source,
         me.id,
       ];
+      if (d.facebook_comment && (d.kind !== "Reply" || d.platform !== "Facebook"))
+        throw new Problem("A Facebook comment requires a Facebook reply.");
       if (action === "create") {
+        if (d.facebook_comment) await checkComment(c, d.facebook_comment, d.incoming);
         const id = (
           await c.query(
-            "INSERT INTO items(kind,platform,station,title,category,body,incoming,source,author) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
-            values,
+            "INSERT INTO items(kind,platform,station,title,category,body,incoming,source,author,facebook_comment) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+            [...values, d.facebook_comment ?? null],
           )
         ).rows[0].id;
         if (d.images?.length)
@@ -837,8 +848,8 @@ export async function POST(req: NextRequest) {
       }
       const id = integer.parse(input.id);
       const saved = await c.query(
-        "UPDATE items SET kind=$1,platform=$2,station=$3,title=$4,category=$5,body=$6,incoming=$7,source=$8,revision=revision+1,updated=now(),state='Draft' WHERE author=$9 AND id=$10 AND revision=$11 AND kind=$1 AND (version_group IS NULL OR (platform=$2 AND station=$3)) AND state IN ('Draft','Changes')",
-        [...values, id, integer.parse(input.revision)],
+        "UPDATE items SET kind=$1,platform=$2,station=$3,title=$4,category=$5,body=$6,incoming=$7,source=$8,revision=revision+1,updated=now(),state='Draft' WHERE author=$9 AND id=$10 AND revision=$11 AND kind=$1 AND facebook_comment IS NOT DISTINCT FROM $12 AND (facebook_comment IS NULL OR (platform=$2 AND incoming=$7)) AND (version_group IS NULL OR (platform=$2 AND station=$3)) AND state IN ('Draft','Changes')",
+        [...values, id, integer.parse(input.revision), d.facebook_comment ?? null],
       );
       if (!saved.rowCount)
         throw new Problem(

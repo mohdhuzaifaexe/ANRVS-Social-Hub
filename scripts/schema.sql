@@ -142,3 +142,10 @@ ALTER TABLE facebook_connection
  ADD COLUMN IF NOT EXISTS feed jsonb NOT NULL DEFAULT '[]'::jsonb,
  ADD COLUMN IF NOT EXISTS synced timestamptz,
  ADD COLUMN IF NOT EXISTS sync_notice text;
+
+-- ANRVS-013. Replace a post's comment snapshot on demand. Replies outlive the cache.
+ALTER TABLE facebook_connection
+ ADD COLUMN IF NOT EXISTS comment_threads jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS facebook_comment text;
+CREATE UNIQUE INDEX IF NOT EXISTS items_facebook_comment ON items(facebook_comment)
+ WHERE facebook_comment IS NOT NULL;

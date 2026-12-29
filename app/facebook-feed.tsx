@@ -10,7 +10,8 @@ import {
   ImageOff,
   Newspaper,
 } from "lucide-react";
-import type { Desk, FacebookPost } from "../lib/desk";
+import type { FacebookPost } from "../lib/desk";
+import { FacebookInbox, type InboxProps } from "./facebook-inbox";
 
 const format = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium",
@@ -21,7 +22,13 @@ function stamp(value: string) {
   return <time dateTime={value}>{format.format(new Date(value))} IST</time>;
 }
 
-function PublishedPost({ post }: { post: FacebookPost }) {
+function PublishedPost({
+  post,
+  inbox,
+}: {
+  post: FacebookPost;
+  inbox: () => void;
+}) {
   const [failed, setFailed] = useState(false);
   const [expanded, expand] = useState(false);
   const long = post.text.length > 300 || post.text.split("\n").length > 5;
@@ -82,21 +89,22 @@ function PublishedPost({ post }: { post: FacebookPost }) {
           </div>
         ))}
       </dl>
+      <button onClick={inbox}>
+        <MessageCircle size={16} /> View comments
+      </button>
     </article>
   );
 }
 
 export function FacebookFeed({
-  fb,
-  canSync,
-  busy,
   sync,
-}: {
-  fb: Desk["facebook"];
-  canSync: boolean;
-  busy: boolean;
+  ...inbox
+}: InboxProps & {
   sync: () => Promise<unknown>;
 }) {
+  const { desk, canSync, busy } = inbox;
+  const fb = desk.facebook;
+  const [selected, select] = useState("");
   const [posts, setPosts] = useState<FacebookPost[] | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -136,6 +144,17 @@ export function FacebookFeed({
   const unavailable = (["reactions", "comments", "shares"] as const).filter(
     (key) => posts?.length && posts.every((post) => post[key] === null),
   );
+  const current = posts?.find((p) => p.id === selected);
+  if (current && posts)
+    return (
+      <FacebookInbox
+        key={current.id}
+        {...inbox}
+        posts={posts}
+        post={current}
+        select={select}
+      />
+    );
   return (
     <section className="panel fb-feed" aria-label="Facebook feed">
       <div className="fb-feed-top">
@@ -143,6 +162,14 @@ export function FacebookFeed({
           <h2>Facebook feed</h2>
           <small>Last sync · {fb.synced ? stamp(fb.synced) : "Never"}</small>
         </div>
+        {posts?.length ? (
+          <button
+            disabled={busy || running}
+            onClick={() => select(posts[0].id)}
+          >
+            <MessageCircle size={17} /> Comments inbox
+          </button>
+        ) : null}
         {canSync && (
           <button
             className="primary"
@@ -244,7 +271,11 @@ export function FacebookFeed({
           ) : (
             <div className="fb-cards">
               {visible.slice(0, limit).map((post) => (
-                <PublishedPost key={post.id} post={post} />
+                <PublishedPost
+                  key={post.id}
+                  post={post}
+                  inbox={() => select(post.id)}
+                />
               ))}
             </div>
           )}

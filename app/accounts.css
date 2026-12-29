@@ -286,3 +286,41 @@
     display: none;
   }
 }
+
+.fb-inbox h2 {
+  scroll-margin-top: 84px;
+}
+.fb-thread,
+.fb-comment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+  border: 1px solid var(--line);
+  padding: clamp(12px, 2vw, 20px);
+  border-radius: 14px;
+}
+.fb-thread {
+  background: var(--quiet);
+}
+.fb-inbox label,
+.fb-inbox select {
+  min-width: 0;
+  max-width: 100%;
+}
+.fb-inbox .fb-tools select {
+  width: auto;
+}
+.fb-inbox a,
+.fb-inbox summary {
+  font-size: 14px;
+  color: var(--green);
+  cursor: pointer;
+}
+.fb-inbox .fb-comment > p {
+  color: var(--ink);
+  white-space: pre-wrap;
+  font-size: 16px;
+}
+.fb-comment details p {
+  padding-top: 10px;
+}

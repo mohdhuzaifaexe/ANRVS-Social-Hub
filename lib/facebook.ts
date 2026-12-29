@@ -7,7 +7,12 @@ import {
 import https from "node:https";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import type { FacebookPost, Member } from "./desk";
+import type {
+  FacebookPost,
+  FacebookComment,
+  CommentThread,
+  Member,
+} from "./desk";
 
 export class PageError extends Error {
   readonly status: number;
@@ -91,11 +96,18 @@ function readGraph(
   after?: string,
 ): Promise<unknown> {
   const feed = /^\d{1,32}\/published_posts$/.test(path);
-  if (!feed && path !== "me" && path !== "me/accounts") idSchema.parse(path);
+  const comments = /^\d{1,32}(?:_\d{1,32})?\/comments$/.test(path);
+  if (!feed && !comments && path !== "me" && path !== "me/accounts")
+    idSchema.parse(path);
   const url = new URL("https://graph.facebook.com/v27.0/" + path);
   url.searchParams.set("fields", fields);
   if (path === "me/accounts") url.searchParams.set("limit", "100");
   if (feed) url.searchParams.set("limit", "25");
+  if (comments) {
+    url.searchParams.set("limit", "50");
+    url.searchParams.set("filter", "toplevel");
+    url.searchParams.set("order", "reverse_chronological");
+  }
   if (after) url.searchParams.set("after", after);
   const secret = process.env.META_APP_SECRET;
   if (secret)
@@ -400,6 +412,120 @@ async function publishedPosts(
   );
 }
 
+const commentList = z.object({
+  data: z
+    .array(
+      z.object({
+        id: postId,
+        message: z.string().max(100000).nullish(),
+        created_time: z.union([z.string(), z.number()]),
+      }),
+    )
+    .max(50),
+});
+
+// Never request authors, attachments, reactions or replies. Ignore all paging URLs.
+async function readComments(
+  post: string,
+  access: string,
+  read: ReadGraph,
+  deadline: number,
+) {
+  let body: unknown;
+  try {
+    body = await read(
+      post + "/comments",
+      "id,message,created_time",
+      access,
+      deadline,
+    );
+  } catch (e) {
+    if (!(e instanceof PageError)) throw e;
+    if (e.status === 403)
+      throw new PageError(
+        "Meta denied comment access. Check pages_read_user_content, reconnect by Page ID and check that this post is still available.",
+        403,
+      );
+    if (e.denied) throw e;
+    throw new PageError(
+      "Comment sync failed. Check the connection and retry.",
+      502,
+    );
+  }
+  const parsed = commentList.safeParse(body);
+  if (!parsed.success) throw transient();
+  const unique = new Map<string, FacebookComment>();
+  for (const row of parsed.data.data) {
+    const time = row.created_time;
+    const created = new Date(
+      typeof time === "number" || /^\d+$/.test(time)
+        ? Number(time) * 1000
+        : time,
+    );
+    const text = (row.message ?? "").replaceAll("\u0000", "").trim();
+    if (!Number.isFinite(created.valueOf()) || text.includes(access))
+      throw transient();
+    // Conservative whole-message suppression, before writing any text to the DB.
+    const hidden =
+      /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
+        text,
+      );
+    const truncated = !hidden && text.length > 3000;
+    const comment = {
+      id: row.id,
+      created: created.toISOString(),
+      hidden,
+      truncated,
+      text: hidden
+        ? "[Possible phone, PNR or email hidden]"
+        : truncated
+          ? text.slice(0, 2999).replace(/[\uD800-\uDBFF]$/, "") + "…"
+          : text,
+    };
+    if (JSON.stringify(comment).includes(access)) throw transient();
+    unique.set(row.id, comment);
+  }
+  return [...unique.values()].sort((a, b) =>
+    b.created.localeCompare(a.created),
+  );
+}
+
+export async function savedComments(
+  c: PoolClient,
+  post: string,
+  revision: string | null,
+) {
+  const { rows } = await c.query(
+    "SELECT comment_threads -> $1::text AS thread FROM facebook_connection WHERE slot=1 AND page_id IS NOT NULL AND revision::text=$2 AND feed @> $3::jsonb",
+    [postId.parse(post), revision, JSON.stringify([{ id: post }])],
+  );
+  if (!rows.length)
+    throw new PageError(
+      "Post or connection changed. Refresh the workspace.",
+      409,
+    );
+  return { thread: rows[0].thread as CommentThread | null };
+}
+
+export async function checkComment(
+  c: PoolClient,
+  key: string,
+  incoming: string,
+) {
+  const [page, post, comment] = key.split(":");
+  const { rows } = await c.query(
+    "SELECT comment_threads -> $1::text AS thread FROM facebook_connection WHERE slot=1 AND page_id=$2 FOR SHARE",
+    [post, page],
+  );
+  const thread: CommentThread | undefined = rows[0]?.thread;
+  const original = thread?.comments.find((row) => row.id === comment);
+  if (!original?.text || original.text !== incoming)
+    throw new PageError(
+      "Comment changed or unavailable. Refresh and check the original before replying.",
+      409,
+    );
+}
+
 export async function facebookStatus(c: PoolClient) {
   const { rows } = await c.query(
     "SELECT page_id,name,status,verified,checked,revision,synced,sync_notice FROM facebook_connection WHERE slot=1",
@@ -430,6 +556,7 @@ export async function facebookAction(
       "facebookConnect",
       "facebookCheck",
       "facebookSync",
+      "facebookComments",
       "facebookDisconnect",
     ])
     .parse(input.action);
@@ -499,7 +626,7 @@ export async function facebookAction(
   if (!row.page_id) throw new PageError("No Facebook Page connected.", 409);
   if (action === "facebookDisconnect") {
     await c.query(
-      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,feed='[]'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
+      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
     );
     await event("disconnected Facebook Page · " + row.name);
     return {
@@ -507,6 +634,10 @@ export async function facebookAction(
         "Local connection removed. Manage remaining permissions in Facebook.",
     };
   }
+  const post =
+    action === "facebookComments" ? postId.parse(input.postId) : null;
+  if (post && !row.feed?.some((item: FacebookPost) => item.id === post))
+    throw new PageError("Select a post from the current Facebook feed.", 409);
   let name: string;
   let access: string;
   try {
@@ -522,6 +653,21 @@ export async function facebookAction(
     if (row.status !== status)
       await event("could not verify Facebook Page · " + row.name);
     return { connectionError: e.message };
+  }
+  if (post) {
+    // The connection lock also serializes feed replacement and disconnect.
+    // Updating one thread leaves the feed revision and other open threads valid.
+    const comments = await readComments(post, access, read, deadline);
+    const thread: CommentThread = {
+      synced: new Date().toISOString(),
+      comments,
+    };
+    await c.query(
+      "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb),name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp() WHERE slot=1",
+      [post, JSON.stringify(thread), name],
+    );
+    await event("synced Facebook comments · " + comments.length);
+    return { commentsSynced: true };
   }
   if (action === "facebookSync") {
     let posts: FacebookPost[];
@@ -543,9 +689,14 @@ export async function facebookAction(
         await event("could not sync Facebook posts");
       return { syncFailed: true };
     }
+    const retained = Object.fromEntries(
+      posts
+        .filter((post) => row.comment_threads?.[post.id])
+        .map((post) => [post.id, row.comment_threads[post.id]]),
+    );
     await c.query(
-      "UPDATE facebook_connection SET feed=$1::jsonb,synced=clock_timestamp(),sync_notice=$2,name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp(),revision=revision+1 WHERE slot=1",
-      [JSON.stringify(posts), null, name],
+      "UPDATE facebook_connection SET feed=$1::jsonb,comment_threads=$4::jsonb,synced=clock_timestamp(),sync_notice=$2,name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      [JSON.stringify(posts), null, name, JSON.stringify(retained)],
     );
     await event("synced Facebook posts · " + posts.length);
     return {

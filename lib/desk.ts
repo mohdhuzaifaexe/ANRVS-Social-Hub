@@ -61,6 +61,7 @@ export type Media = {
   revision: number;
 };
 export type Draft = {
+  facebook_comment?: string | null;
   images?: number[];
   title: string;
   station: string;
@@ -123,6 +124,19 @@ export type Entry = {
   source: string;
   document_date: string | null;
 };
+export type FacebookComment = {
+  id: string;
+  text: string;
+  created: string;
+  hidden: boolean;
+  truncated: boolean;
+};
+export type CommentThread = { synced: string; comments: FacebookComment[] };
+export function facebookCommentLink(key: string) {
+  const [page, post, comment] = key.split(":");
+  return "https://www.facebook.com/" + page + "/posts/" + post.split("_").pop() +
+    "?comment_id=" + comment.split("_").pop();
+}
 export type FacebookPost = {
   id: string;
   text: string;

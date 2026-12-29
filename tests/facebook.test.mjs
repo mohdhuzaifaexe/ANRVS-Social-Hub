@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { facebookAction, facebookStatus, PageError } from "../lib/facebook.ts";
+import {
+  facebookAction,
+  facebookStatus,
+  PageError,
+  checkComment,
+} from "../lib/facebook.ts";
 
 const admin = { id: 5, role: "Admin" };
 const token = "temporary-token-for-test";
@@ -20,6 +25,13 @@ function store() {
     row,
     events,
     async query(sql, values) {
+      if (sql.startsWith("SELECT comment_threads"))
+        return {
+          rows:
+            row.page_id === values[1]
+              ? [{ thread: row.comment_threads?.[values[0]] }]
+              : [],
+        };
       if (sql.startsWith("SELECT *")) return { rows: [row] };
       if (sql.startsWith("SELECT page_id")) {
         assert.ok(!sql.includes("secret"));
@@ -28,6 +40,11 @@ function store() {
       }
       if (sql.startsWith("INSERT INTO events")) events.push(values[1]);
       else if (sql.startsWith("UPDATE")) {
+        if (sql.includes("SET comment_threads=")) {
+          row.comment_threads ??= {};
+          row.comment_threads[values[0]] = JSON.parse(values[1]);
+          return;
+        }
         row.revision++;
         if (sql.includes("secret=$3"))
           Object.assign(row, {
@@ -39,6 +56,7 @@ function store() {
         else if (sql.includes("SET feed=$1"))
           Object.assign(row, {
             feed: JSON.parse(values[0]),
+            comment_threads: JSON.parse(values[3]),
             sync_notice: values[1],
             status: "Verified",
             synced: row.revision,
@@ -51,6 +69,7 @@ function store() {
             secret: null,
             status: "Disconnected",
             feed: [],
+            comment_threads: {},
             synced: null,
           });
         else if (sql.includes("status=$1")) row.status = values[0];
@@ -490,4 +509,146 @@ test("legacy count notice is informational and genuine failures stay visible", a
   assert.equal((await facebookStatus(db)).sync_notice, null);
   db.row.sync_notice = "Sync failed. Check your connection and retry.";
   assert.equal((await facebookStatus(db)).sync_notice, db.row.sync_notice);
+});
+
+async function commentStore() {
+  const db = await connected();
+  await sync(db, () => ({ data: [original] }));
+  return db;
+}
+function importThread(db, response, overrides = {}) {
+  return facebookAction(
+    db,
+    admin,
+    {
+      action: "facebookComments",
+      pageId: page.id,
+      revision: db.row.revision,
+      postId: original.id,
+      ...overrides,
+    },
+    (path, fields, bearer) => {
+      if (path === "me") return directGraph(path, fields, bearer);
+      assert.equal(path, original.id + "/comments");
+      assert.equal(fields, "id,message,created_time");
+      assert.equal(bearer, access);
+      return response();
+    },
+  );
+}
+const message = {
+  id: "987_1",
+  message: "ट्रेन कब चलेगी?",
+  created_time: 1700000000,
+};
+test("comments use the saved Page credential, omit authors, suppress contact details and stay separate from counts", async () => {
+  const db = await commentStore();
+  const feed = structuredClone(db.row.feed);
+  const response = await importThread(db, () => ({
+    data: [
+      { ...message, from: { name: "Example private profile" } },
+      message,
+      {
+        ...message,
+        id: "987_2",
+        message: "फोन ९८७६५ ४३२१०",
+        created_time: 1700000001,
+      },
+      { ...message, id: "3", message: "someone@example.org" },
+      { ...message, id: "4", message: "PNR details" },
+      { ...message, id: "5", message: "A".repeat(2998) + "🚆🚆" },
+      { ...message, id: "6", message: null },
+    ],
+    paging: { next: "unused-cursor" },
+  }));
+  assert.deepEqual(response, { commentsSynced: true });
+  const { comments } = db.row.comment_threads[original.id];
+  assert.equal(comments.length, 6);
+  assert.equal(comments[0].id, "987_2");
+  assert.equal(comments.filter((c) => c.hidden).length, 3);
+  assert.ok(comments.find((c) => c.id === "5").truncated);
+  assert.equal(comments.find((c) => c.id === "6").text, "");
+  assert.doesNotMatch(
+    JSON.stringify(db.row.comment_threads),
+    /९८७६|someone|private profile|unused-cursor|PNR details|\uD83D(?![\uDC00-\uDFFF])/u,
+  );
+  assert.deepEqual(db.row.feed, feed);
+  assert.ok(!JSON.stringify(db.events).includes(message.message));
+  const key = [page.id, original.id, message.id].join(":");
+  await checkComment(db, key, message.message);
+  await assert.rejects(checkComment(db, key, "forged"), { status: 409 });
+  await assert.rejects(
+    checkComment(db, "1:" + original.id + ":" + message.id, message.message),
+    { status: 409 },
+  );
+  await importThread(db, () => ({ data: [] }));
+  assert.deepEqual(db.row.comment_threads[original.id].comments, []);
+  await assert.rejects(checkComment(db, key, message.message), { status: 409 });
+});
+test("invalid, foreign and stale comment targets are blocked before any provider call", async () => {
+  const db = await commentStore();
+  let calls = 0;
+  for (const change of [
+    { postId: "../me" },
+    { postId: "99_42" },
+    { revision: 0 },
+    { pageId: "5" },
+  ]) {
+    await assert.rejects(
+      facebookAction(
+        db,
+        admin,
+        {
+          action: "facebookComments",
+          postId: original.id,
+          pageId: page.id,
+          revision: db.row.revision,
+          ...change,
+        },
+        () => {
+          calls++;
+        },
+      ),
+    );
+  }
+  assert.equal(calls, 0);
+});
+test("comment failures keep the last good snapshot, feed rotation and disconnect clear it", async () => {
+  const db = await commentStore();
+  const load = () => ({ data: [message] });
+  await importThread(db, load);
+  const prior = structuredClone(db.row.comment_threads);
+  await assert.rejects(
+    importThread(db, () => {
+      throw new PageError("provider", 403, true);
+    }),
+    /pages_read_user_content/,
+  );
+  for (const bad of [
+    { id: "test" },
+    { created_time: "not a date" },
+    { message: access },
+  ]) {
+    await assert.rejects(
+      importThread(db, () => ({ data: [{ ...message, ...bad }] })),
+      PageError,
+    );
+  }
+  await assert.rejects(
+    importThread(db, () => ({ data: Array(51).fill(message) })),
+    PageError,
+  );
+  assert.deepEqual(db.row.comment_threads, prior);
+  await sync(db, () => ({ data: [original] }));
+  assert.deepEqual(db.row.comment_threads, prior);
+  await sync(db, () => ({ data: [] }));
+  assert.deepEqual(db.row.comment_threads, {});
+  await sync(db, () => ({ data: [original] }));
+  await importThread(db, load);
+  await facebookAction(db, admin, {
+    action: "facebookDisconnect",
+    pageId: page.id,
+    revision: db.row.revision,
+  });
+  assert.deepEqual(db.row.comment_threads, {});
 });

@@ -53,6 +53,7 @@ import {
   Search,
 } from "lucide-react";
 import {
+  facebookCommentLink,
   promptFor,
   platforms,
   categories,
@@ -338,7 +339,9 @@ export default function Home() {
         setItem(d.items.find((i) => i.id === result.id) || null);
       return result?.stationKey;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Please retry.");
+      const message = e instanceof Error ? e.message : "Please retry.";
+      setError(message);
+      if (data?.action === "facebookComments") return message;
     } finally {
       setBusy(false);
     }
@@ -963,6 +966,8 @@ export default function Home() {
         ) : page === 10 ? (
           <Accounts
             key={desk.facebook.revision}
+            compose={setDraft}
+            open={setItem}
             desk={desk}
             busy={busy}
             find={async (token, pageId) => {
@@ -1118,9 +1123,14 @@ export default function Home() {
                       Station
                       <select
                         disabled={!!item?.version_group}
+                        required
                         value={draft.station}
                         onChange={(e) => {
                           const station = e.target.value;
+                          if (draft.facebook_comment && !draft.station) {
+                            patch({ station });
+                            return;
+                          }
                           if (
                             attached(desk, draft.images).some(
                               (m) => m.station && m.station !== station,
@@ -1160,13 +1170,16 @@ export default function Home() {
                             patch({ station });
                         }}
                       >
+                        {draft.facebook_comment && !draft.station && (
+                          <option value="" disabled>Choose the relevant station</option>
+                        )}
                         {stationOptions}
                       </select>
                     </label>
                     <label>
                       Platform
                       <select
-                        disabled={!!item?.version_group}
+                        disabled={!!item?.version_group || !!draft.facebook_comment}
                         value={draft.platform}
                         onChange={(e) => {
                           const p = e.target.value,
@@ -1224,6 +1237,7 @@ export default function Home() {
                           required
                           rows={3}
                           maxLength={3000}
+                          readOnly={!!draft.facebook_comment}
                           value={draft.incoming}
                           placeholder="Paste a comment without personal information"
                           onChange={(e) => patch({ incoming: e.target.value })}
@@ -1297,6 +1311,11 @@ export default function Home() {
                     {label(item.station)} · {item.platform} · {item.writer} ·{" "}
                     {item.category}
                   </p>
+                  {item.facebook_comment && (
+                    <a href={facebookCommentLink(item.facebook_comment)} target="_blank" rel="noreferrer">
+                      Check original comment on Facebook ↗
+                    </a>
+                  )}
                   {item.incoming && <blockquote>{item.incoming}</blockquote>}
                   <div className="body" dir="auto">
                     {item.body}
