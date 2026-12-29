@@ -15,6 +15,7 @@ import { Versions, VersionEditor, CaptionHint } from "./versions";
 import { Assistant, DraftChecks, ReplyHelp } from "./assistant";
 import { adaptCaption } from "../lib/assistant";
 import { indiaDay } from "../lib/calendar";
+import { Accounts } from "./accounts";
 import { Team } from "./team";
 import {
   TrainFront,
@@ -73,6 +74,7 @@ const pages = [
   "Calendar",
   "Media library",
   "Assistant",
+  "Social accounts",
 ];
 const icons = [
   LayoutDashboard,
@@ -85,6 +87,7 @@ const icons = [
   CalendarDays,
   Images,
   Lightbulb,
+  Link2,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
 const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
@@ -712,16 +715,21 @@ export default function Home() {
           >
             <RefreshCw />
           </button>
-          {write && page !== 4 && page !== 6 && page !== 7 && page !== 8 && (
-            <button
-              className="primary"
-              aria-label={page === 2 ? "New reply" : "New post"}
-              onClick={() => setDraft(blank(page === 2))}
-            >
-              <Plus />
-              <span>{page === 2 ? "New reply" : "New post"}</span>
-            </button>
-          )}
+          {write &&
+            page !== 4 &&
+            page !== 6 &&
+            page !== 7 &&
+            page !== 8 &&
+            page !== 10 && (
+              <button
+                className="primary"
+                aria-label={page === 2 ? "New reply" : "New post"}
+                onClick={() => setDraft(blank(page === 2))}
+              >
+                <Plus />
+                <span>{page === 2 ? "New reply" : "New post"}</span>
+              </button>
+            )}
         </header>
         {!open && alert}
         {page === 0 && (
@@ -951,6 +959,22 @@ export default function Home() {
               </section>
             )}
           </div>
+        ) : page === 10 ? (
+          <Accounts
+            key={desk.facebook.revision}
+            desk={desk}
+            busy={busy}
+            find={async (token) => {
+              const response = await request({ action: "facebookFind", token });
+              if (response.signedOut) {
+                setDesk(null);
+                go(0);
+                return [];
+              }
+              return response.pages;
+            }}
+            save={act}
+          />
         ) : page === 9 ? (
           <Assistant
             desk={desk}
@@ -1016,8 +1040,7 @@ export default function Home() {
           </section>
         )}
         <p className="foot">
-          <Link2 /> Manual publishing · Facebook, Instagram and X are offline
-          here. All times in IST.
+          <Link2 /> Manual publishing · No automatic sync · All times in IST.
         </p>
       </main>
       {planner && (

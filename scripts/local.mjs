@@ -46,6 +46,10 @@ const files = [
   "lib/media-store.ts",
   "app/versions.tsx",
   "app/versions.css",
+  "app/accounts.tsx",
+  "app/accounts.css",
+  "lib/facebook.ts",
+  "tests/facebook.test.mjs",
   "app/assistant.css",
   "app/assistant.tsx",
   "lib/assistant.ts",
@@ -237,6 +241,14 @@ async function main() {
     else run("npm", ["ci", "--no-fund", "--no-audit"]);
   }
   process.env.DATABASE_URL = await database(pg);
+  // Keep this server key outside pgdata. An existing key must survive every restart.
+  const keyPath = join(base, "facebook.key");
+  if (!existsSync(keyPath))
+    writeFileSync(keyPath, randomBytes(32).toString("hex"), {
+      flag: "wx",
+      mode: 0o600,
+    });
+  process.env.ANRVS_SOCIAL_KEY = readFileSync(keyPath, "utf8").trim();
   process.env.NEXT_TELEMETRY_DISABLED = "1";
   console.log(
     "Private project database ready. Your regular PostgreSQL service is unchanged.",

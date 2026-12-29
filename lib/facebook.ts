@@ -1,0 +1,338 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+} from "node:crypto";
+import https from "node:https";
+import type { PoolClient } from "pg";
+import { z } from "zod";
+import type { Member } from "./desk";
+
+export class PageError extends Error {
+  readonly status: number;
+  readonly denied: boolean;
+  constructor(message: string, status = 400, denied = false) {
+    super(message);
+    this.status = status;
+    this.denied = denied;
+  }
+}
+
+export const hasKey = () =>
+  /^[0-9a-f]{64}$/i.test(process.env.ANRVS_SOCIAL_KEY ?? "");
+function key() {
+  if (!hasKey())
+    throw new PageError(
+      "Missing local connection key. Restart with START.cmd or configure the server key.",
+      503,
+    );
+  return Buffer.from(process.env.ANRVS_SOCIAL_KEY!, "hex");
+}
+export function sealPageToken(id: string, token: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key(), iv);
+  cipher.setAAD(Buffer.from("facebook:" + id));
+  const bytes = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), bytes]);
+}
+function unseal(id: string, bytes: Buffer) {
+  const local = key();
+  try {
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      local,
+      bytes.subarray(0, 12),
+    );
+    decipher.setAAD(Buffer.from("facebook:" + id));
+    decipher.setAuthTag(bytes.subarray(12, 28));
+    return Buffer.concat([
+      decipher.update(bytes.subarray(28)),
+      decipher.final(),
+    ]).toString("utf8");
+  } catch {
+    throw new PageError(
+      "Local key does not match. Restore the original key or reconnect this Page.",
+      409,
+      true,
+    );
+  }
+}
+const idSchema = z.string().regex(/^\d{1,32}$/);
+const pageSchema = z.object({
+  id: idSchema,
+  name: z.string().trim().min(1).max(512),
+});
+const credential = z
+  .string()
+  .trim()
+  .regex(/^[!-~]{10,16384}$/);
+const listSchema = z.object({
+  data: z.array(pageSchema.extend({ access_token: z.string().optional() })),
+  paging: z
+    .object({
+      next: z.string().optional(),
+      cursors: z.object({ after: z.string().optional() }).optional(),
+    })
+    .optional(),
+});
+const transient = () =>
+  new PageError(
+    "Could not verify Facebook access. Check the network and try again.",
+    502,
+  );
+
+function readGraph(
+  path: "me" | "me/accounts",
+  fields: string,
+  token: string,
+  deadline: number,
+  after?: string,
+): Promise<unknown> {
+  const url = new URL("https://graph.facebook.com/v27.0/" + path);
+  url.searchParams.set("fields", fields);
+  if (path === "me/accounts") url.searchParams.set("limit", "100");
+  if (after) url.searchParams.set("after", after);
+  const secret = process.env.META_APP_SECRET;
+  if (secret)
+    url.searchParams.set(
+      "appsecret_proof",
+      createHmac("sha256", secret).update(token).digest("hex"),
+    );
+  // Use a fixed origin, no redirects, no framework fetch cache or logging of provider payloads.
+  return new Promise((resolve, reject) => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) return reject(transient());
+    const fail = () => reject(transient());
+    const req = https.get(
+      url,
+      {
+        headers: {
+          Authorization: "Bearer " + token,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(ms),
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("error", fail);
+        res.on("data", (part: Buffer) => {
+          size += part.length;
+          if (size > 2500000) {
+            fail();
+            res.destroy();
+            return;
+          }
+          chunks.push(part);
+        });
+        res.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (res.statusCode !== 200 || payload?.error) {
+              const code = payload?.error?.code;
+              if (code === 190 || code === 102 || res.statusCode === 401)
+                return reject(
+                  new PageError(
+                    "Meta rejected this token. Generate a fresh user token and reconnect.",
+                    400,
+                    true,
+                  ),
+                );
+              if (
+                code === 10 ||
+                code === 200 ||
+                code === 100 ||
+                res.statusCode === 403
+              )
+                return reject(
+                  new PageError(
+                    "Check the app permissions and your access to the selected Facebook Page.",
+                    403,
+                    true,
+                  ),
+                );
+              return fail();
+            }
+            resolve(payload);
+          } catch {
+            fail();
+          }
+        });
+      },
+    );
+    req.on("error", fail);
+  });
+}
+type ReadGraph = typeof readGraph;
+async function pages(
+  token: string,
+  read: ReadGraph,
+  deadline: number,
+  target?: string,
+) {
+  const result: { id: string; name: string }[] = [];
+  let after: string | undefined;
+  for (let n = 0; n < 10; n++) {
+    const val = listSchema.safeParse(
+      await read(
+        "me/accounts",
+        target ? "id,name,access_token" : "id,name",
+        token,
+        deadline,
+        after,
+      ),
+    );
+    if (!val.success) throw transient();
+    for (const page of val.data.data) {
+      if (target === page.id) {
+        const access = credential.safeParse(page.access_token);
+        if (!access.success)
+          throw new PageError(
+            "No Page token was granted. Check Page access and permissions.",
+            403,
+          );
+        return { result, access: access.data };
+      }
+      if (!target) result.push({ id: page.id, name: page.name });
+    }
+    if (!val.data.paging?.next) break;
+    const next = val.data.paging.cursors?.after;
+    if (!next || next === after || n === 9)
+      throw new PageError(
+        "Limit the Facebook authorization to the Samiti Page and try again.",
+      );
+    after = next;
+  }
+  if (target)
+    throw new PageError(
+      "The selected Page is no longer listed. Find Pages again.",
+      409,
+    );
+  if (!result.length)
+    throw new PageError(
+      "No Pages found. Check pages_show_list and select the Samiti Page when authorizing.",
+    );
+  return { result, access: null };
+}
+async function verify(
+  id: string,
+  access: string,
+  read: ReadGraph,
+  deadline: number,
+) {
+  const data = pageSchema.safeParse(
+    await read("me", "id,name", access, deadline),
+  );
+  if (!data.success) throw transient();
+  if (data.data.id !== id)
+    throw new PageError(
+      "Page identity mismatch. Check access and reconnect.",
+      409,
+      true,
+    );
+  return data.data.name;
+}
+export async function facebookStatus(c: PoolClient) {
+  const { rows } = await c.query(
+    "SELECT page_id,name,status,verified,checked,revision FROM facebook_connection WHERE slot=1",
+  );
+  return { ...rows[0], ready: hasKey() };
+}
+export async function facebookAction(
+  c: PoolClient,
+  me: Member,
+  input: Record<string, unknown>,
+  read: ReadGraph = readGraph,
+) {
+  if (me.role !== "Admin")
+    throw new PageError("Only admins manage connections.", 403);
+  const deadline = Date.now() + 12000;
+  const action = z
+    .enum([
+      "facebookFind",
+      "facebookConnect",
+      "facebookCheck",
+      "facebookDisconnect",
+    ])
+    .parse(input.action);
+  if (action === "facebookFind") {
+    key();
+    const { result } = await pages(
+      credential.parse(input.token),
+      read,
+      deadline,
+    );
+    return { pages: result };
+  }
+  const row = (
+    await c.query("SELECT * FROM facebook_connection WHERE slot=1 FOR UPDATE")
+  ).rows[0];
+  if (!row || row.revision !== input.revision)
+    throw new PageError(
+      "Connection changed. Refresh before trying again.",
+      409,
+    );
+  const id = idSchema.parse(input.pageId);
+  if (row.page_id && row.page_id !== id)
+    throw new PageError(
+      "Disconnect the current Page before changing Pages.",
+      409,
+    );
+  const event = async (label: string) => {
+    await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [
+      me.id,
+      label,
+    ]);
+  };
+  if (action === "facebookConnect") {
+    key();
+    const { access } = await pages(
+      credential.parse(input.token),
+      read,
+      deadline,
+      id,
+    );
+    if (!access) throw transient();
+    const name = await verify(id, access, read, deadline);
+    await c.query(
+      "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      [id, name, sealPageToken(id, access)],
+    );
+    await event(
+      (row.page_id ? "reconnected" : "connected") + " Facebook Page · " + name,
+    );
+    return { message: "Facebook Page verified and connected." };
+  }
+  if (!row.page_id) throw new PageError("No Facebook Page connected.", 409);
+  if (action === "facebookDisconnect") {
+    await c.query(
+      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
+    );
+    await event("disconnected Facebook Page · " + row.name);
+    return {
+      message:
+        "Local connection removed. Manage remaining permissions in Facebook.",
+    };
+  }
+  let name: string;
+  try {
+    name = await verify(id, unseal(id, row.secret), read, deadline);
+  } catch (e) {
+    if (!(e instanceof PageError)) throw e;
+    const status = e.denied ? "Reconnect" : "Check failed";
+    await c.query(
+      "UPDATE facebook_connection SET status=$1,checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      [status],
+    );
+    if (row.status !== status)
+      await event("could not verify Facebook Page · " + row.name);
+    return { message: e.message };
+  }
+  await c.query(
+    "UPDATE facebook_connection SET name=$1,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
+    [name],
+  );
+  await event("verified Facebook Page · " + name);
+  return { message: "Facebook Page identity verified." };
+}

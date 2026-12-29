@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Pool, type PoolClient } from "pg";
+import {
+  facebookAction,
+  facebookStatus,
+  PageError,
+} from "../../../lib/facebook";
 import { z } from "zod";
 import {
   assetId,
@@ -182,7 +187,11 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     return response;
   } catch (e) {
     await c?.query("ROLLBACK").catch(() => {});
-    if (e instanceof Problem || e instanceof MediaError)
+    if (
+      e instanceof Problem ||
+      e instanceof MediaError ||
+      e instanceof PageError
+    )
       return json({ error: e.message }, e.status);
     if (e instanceof z.ZodError)
       return json(
@@ -325,6 +334,7 @@ export async function GET(req: NextRequest) {
         FROM campaigns ORDER BY starts DESC,id DESC`)
     ).rows;
     return json({
+      facebook: await facebookStatus(c),
       campaigns,
       media,
       me,
@@ -444,6 +454,17 @@ export async function POST(req: NextRequest) {
       return res;
     }
     const me = await current(req, c);
+    if (action.startsWith("facebook")) {
+      if (
+        !/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") ||
+        req.headers.get("origin") !== "http://" + req.headers.get("host")
+      )
+        throw new Problem(
+          "Use the local 127.0.0.1 workspace for Facebook setup.",
+          403,
+        );
+      return json(await facebookAction(c, me, input));
+    }
     if (action === "logout") {
       await c.query("DELETE FROM sessions WHERE token=$1", [
         digest(req.cookies.get("hub_session")!.value),

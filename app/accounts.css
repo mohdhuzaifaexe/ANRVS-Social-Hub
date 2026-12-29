@@ -1,0 +1,177 @@
+.accounts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(230px, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.accounts-grid .panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.accounts-grid h2,
+.accounts-grid p,
+.accounts-grid ol,
+.accounts-grid dl,
+.accounts-grid dd {
+  margin: 0;
+}
+.accounts-grid p,
+.accounts-grid li {
+  line-height: 1.6;
+  font-size: 15px;
+}
+.accounts-grid small,
+.accounts-grid dt,
+.accounts-grid p {
+  color: var(--muted);
+}
+.accounts-grid small {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.accounts-grid a {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.accounts-grid .row,
+.account-header,
+.account-info,
+.account-other > div,
+.connection-state {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.account-header h2 {
+  margin-bottom: 4px;
+}
+.fb-logo {
+  display: grid;
+  place-items: end center;
+  width: 46px;
+  height: 46px;
+  color: white;
+  background: #1768db;
+  font: bold 42px/0.94 Arial;
+  border-radius: 15px;
+  overflow: hidden;
+}
+.connection-state {
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--quiet);
+  border-radius: 20px;
+  padding: 7px 12px;
+  gap: 6px;
+  margin-left: auto;
+}
+.connection-state svg {
+  width: 16px;
+  height: 16px;
+}
+.connection-state[data-state="Verified"] {
+  background: var(--hover);
+  color: var(--green);
+}
+.connection-state[data-state="Reconnect"],
+.connection-state[data-state="Check failed"] {
+  background: #eda32b26;
+}
+.account-info {
+  flex-wrap: nowrap;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.account-info svg {
+  color: var(--green);
+  flex: none;
+}
+.fb-step,
+.page-summary {
+  background: var(--quiet);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.page-summary a {
+  font-size: 18px;
+  font-weight: 650;
+}
+.page-summary dl {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.page-summary dt {
+  margin-bottom: 6px;
+}
+.accounts-grid .disconnect {
+  color: #b23434;
+}
+[data-theme="night"] .accounts-grid .disconnect {
+  color: #ffa39d;
+}
+.account-other > div {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.account-steps {
+  grid-column: 1/-1;
+}
+.account-steps ol {
+  padding-left: 22px;
+  display: grid;
+  gap: 12px;
+}
+.account-steps li::marker {
+  color: var(--green);
+  font-weight: bold;
+}
+.account-steps code {
+  padding: 2px 5px;
+  font-size: 14px;
+  white-space: normal;
+  color: var(--ink);
+  background: var(--quiet);
+}
+@media (max-width: 1020px) {
+  .accounts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .account-other {
+    order: 3;
+  }
+}
+@media (max-width: 560px) {
+  .accounts-grid .panel {
+    padding: 16px;
+    gap: 16px;
+  }
+  .connection-state {
+    margin-left: 0;
+  }
+  .fb-step {
+    padding: 12px;
+  }
+  .accounts-grid .row {
+    gap: 8px;
+  }
+  .accounts-grid button {
+    font-size: 14px;
+    padding: 10px;
+  }
+}

@@ -123,3 +123,16 @@ CREATE INDEX IF NOT EXISTS item_media_by_image ON item_media(media_id);
 ALTER TABLE items ADD COLUMN IF NOT EXISTS version_group integer REFERENCES items(id);
 CREATE UNIQUE INDEX IF NOT EXISTS items_group_platform ON items(version_group,platform)
  WHERE version_group IS NOT NULL;
+
+-- ANRVS-011. Single Page pilot. Keep a revision even after disconnect.
+CREATE TABLE IF NOT EXISTS facebook_connection (
+ slot integer PRIMARY KEY CHECK (slot=1),
+ page_id text, name text, secret bytea,
+ status text NOT NULL DEFAULT 'Disconnected'
+   CHECK (status IN ('Disconnected','Verified','Reconnect','Check failed')),
+ verified timestamptz, checked timestamptz,
+ revision integer NOT NULL DEFAULT 1,
+ CHECK ((status='Disconnected' AND page_id IS NULL AND secret IS NULL AND name IS NULL)
+   OR (status<>'Disconnected' AND page_id IS NOT NULL AND secret IS NOT NULL AND name IS NOT NULL))
+);
+INSERT INTO facebook_connection(slot) VALUES(1) ON CONFLICT DO NOTHING;

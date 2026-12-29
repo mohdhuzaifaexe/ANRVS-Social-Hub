@@ -124,6 +124,15 @@ export type Entry = {
   document_date: string | null;
 };
 export type Desk = {
+  facebook: {
+    page_id: string | null;
+    name: string | null;
+    status: "Disconnected" | "Verified" | "Reconnect" | "Check failed";
+    verified: string | null;
+    checked: string | null;
+    revision: number;
+    ready: boolean;
+  };
   media: Media[];
   campaigns: Campaign[];
   directory: Station[];
