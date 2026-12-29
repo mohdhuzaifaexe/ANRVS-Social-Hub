@@ -12,6 +12,9 @@ import { attached, MediaLibrary, Attachments, PostImages } from "./media";
 import { Calendar, PlanDialog, PlanSummary, type Planner } from "./calendar";
 import { Stations } from "./stations";
 import { Versions, VersionEditor, CaptionHint } from "./versions";
+import { Assistant, DraftChecks, ReplyHelp } from "./assistant";
+import { adaptCaption } from "../lib/assistant";
+import { indiaDay } from "../lib/calendar";
 import { Team } from "./team";
 import {
   TrainFront,
@@ -54,7 +57,6 @@ import {
   categories,
   idea,
   changeStation,
-  suggest,
   type Desk,
   type Item,
   type Draft,
@@ -70,6 +72,7 @@ const pages = [
   "Stations",
   "Calendar",
   "Media library",
+  "Assistant",
 ];
 const icons = [
   LayoutDashboard,
@@ -81,6 +84,7 @@ const icons = [
   TrainFront,
   CalendarDays,
   Images,
+  Lightbulb,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
 const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
@@ -947,6 +951,16 @@ export default function Home() {
               </section>
             )}
           </div>
+        ) : page === 9 ? (
+          <Assistant
+            desk={desk}
+            now={now}
+            compose={setDraft}
+            open={setItem}
+            reply={(station, platform) =>
+              setDraft({ ...blank(true), station, platform })
+            }
+          />
         ) : page === 8 ? (
           <MediaLibrary
             {...mediaProps}
@@ -1131,6 +1145,16 @@ export default function Home() {
                             idx = stations.indexOf(
                               draft.station as (typeof stations)[number],
                             );
+                          const caption = adaptCaption(
+                            draft,
+                            desk,
+                            indiaDay(now),
+                            p,
+                          );
+                          if (caption) {
+                            patch({ platform: p, body: caption });
+                            return;
+                          }
                           patch(
                             draft.kind === "Post" &&
                               draft.body ===
@@ -1177,22 +1201,10 @@ export default function Home() {
                           onChange={(e) => patch({ incoming: e.target.value })}
                         />
                       </label>
-                      <button
-                        type="button"
-                        className="text"
-                        disabled={!draft.incoming.trim()}
-                        onClick={() => {
-                          if (
-                            !draft.body ||
-                            confirm(
-                              "Replace the current text with a Hindi template?",
-                            )
-                          )
-                            patch({ body: suggest(draft.incoming) });
-                        }}
-                      >
-                        <PenLine /> Use Hindi reply template
-                      </button>
+                      <ReplyHelp
+                        draft={draft}
+                        apply={(body) => patch({ body })}
+                      />
                     </>
                   )}
                   <label>
@@ -1237,6 +1249,7 @@ export default function Home() {
                       update={(images) => patch({ images })}
                     />
                   )}
+                  <DraftChecks desk={desk} draft={draft} id={item?.id} />
                   <button className="primary" disabled={busy}>
                     Save draft
                   </button>
@@ -1261,6 +1274,9 @@ export default function Home() {
                     {item.body}
                   </div>
                   <PostImages images={attached(desk, item.images)} />
+                  {item.state !== "Shared" && (
+                    <DraftChecks desk={desk} draft={item} id={item.id} />
+                  )}
                   {item.kind === "Post" &&
                     (item.platform === "X" ||
                       (item.platform === "Instagram" &&

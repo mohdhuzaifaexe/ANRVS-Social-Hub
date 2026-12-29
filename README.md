@@ -77,7 +77,7 @@ This recovery option must be prepared before losing your password. There is no e
 
 1. As admin open **Team**, choose **Reviewer** and click **Create code**. Copy it before navigating away. The code expires after 24 hours or first use. No email is sent.
 2. In a private browser window on the same laptop, open the same local address. Click **Use an invitation code**, paste it and choose a unique username and a password of at least 12 characters.
-3. In the admin window click **Use idea** or **Draft reply**. For a reply, remove private details before pasting a comment and choose **Use Hindi reply template** if useful. Check the text, save and submit it.
+3. In the admin window click **Use idea** or **Draft reply**. For a reply, remove private details before pasting a comment and choose **Use suggested reply** if useful. Check the text, save and submit it.
 4. Refresh the other window, open **Review queue** and click the item. Approve or request changes with feedback. Authors revise returned items and resubmit. An official update requires an HTTPS source and reviewer confirmation. The app does not authenticate a source or determine whether an announcement is true.
 5. Refresh the first window. Copy approved text, publish manually only when authorized, and enter the resulting public link to record it. Only the platform domain is checked. Shared means a team member logged the link. The app never posts, sends replies or reads social feeds.
 
@@ -164,8 +164,18 @@ Apply to ANRVS-007. Back up important data with the private database stopped. Th
 Apply to ANRVS-008 and restart with `.\START.cmd`. For a separately configured database, run `npm run setup` first. Setup adds a nullable version_group and a unique index. Existing posts stay independent.
 
 1. Save a post and open **Post details → Create versions**. The author can use any of their posts while they have write access. Reviewers and admins can also adapt another writer's Approved or Shared post. Viewers can browse versions. Replies have no versions.
-2. Select one or both missing platforms. Each caption starts with the saved wording. Edit the captions separately, then create the drafts together. The station, title, category, source link and image order come from the selected post. The source field stays separate from the caption.
+2. Select one or both missing platforms. Each caption starts with the saved wording unless the Assistant recognizes an unchanged template and adapts it for that platform. Edit the captions separately, then create the drafts together. The station, title, category, source link and image order come from the selected post. The source field stays separate from the caption.
 3. Use **Platform versions** to move between drafts and check the state of each. Once linked, the station and platform stay fixed on every version. Start a separate post for a different station. Each set allows one post per platform. If another teammate creates the same version, refresh to see it. A conflict cancels the entire batch.
 4. The person creating each new version becomes its author. Edits to captions and attachments apply only to the selected version. Review, approval, feedback, schedule, campaign, assignment and shared links are independent. Submit each new draft for review and plan it separately. Publishing is manual.
 
 Instagram drafts without images display a reminder. The X estimate uses a standard 280 character budget, NFC text, Unicode weights, common emoji clusters and 23 characters per HTTP(S) link. It is advisory. URL boundaries, bare domains and some emoji can differ from [X's count](https://docs.x.com/fundamentals/counting-characters). Confirm the final text on X before posting.
+
+## ANRVS-010 • Smart Content Assistant
+
+Apply on ANRVS-009 and restart the app. No new packages, database changes or API keys are required. Suggestions use local rules and Hindi templates. They do not read external documents or verify news.
+
+1. Open **Assistant**. All stations shows one suggestion per station. Select a station for the rest. Suggestions favor open records with a source and reduce the priority of stations with recent posts or plans today. The seven-day window includes today in IST and uses the latest edit time across platforms. General questions rotate by day.
+2. Review the record and its source. Only the latest revision of each open issue, demand or project is used. The record title is an internal title. Keywords select a question, with a general question for unfamiliar topics. The public caption excludes notes, document references, status and raw record titles. A source URL goes in the separate source field.
+3. Choose Facebook, Instagram or X, toggle hashtags and click **Use caption**. Edit the draft before saving. When switching platform or creating linked versions, a recognized unedited template can be adapted. Custom wording is preserved. Viewers can browse suggestions.
+4. Similarity hints compare saved post text for the same platform and station, ignoring hashtags, links and punctuation. Matching words can miss paraphrases or flag unrelated posts. Source reminders use keywords. Check approval, service dates and other claims yourself. Normal review and manual publishing still apply.
+5. Select **Draft reply** or **Replies → New reply**. Remove personal information before pasting a comment. Check the suggested tone, intent and Hindi wording, then select **Use suggested reply**. The warning for possible contact details or PNR does not remove them. The original comment is saved with the draft. Review before sharing, especially for mixed language or sarcasm.

@@ -1,4 +1,6 @@
 "use client";
+import { adaptCaption } from "../lib/assistant";
+import { indiaDay } from "../lib/calendar";
 import { useState } from "react";
 import { ArrowRight, Files, Info } from "lucide-react";
 import {
@@ -114,7 +116,9 @@ export function VersionEditor({
   const [captions, setCaptions] = useState<Record<string, string>>({});
   const photos = item.images?.length ?? 0;
   const chosen = choices.filter((p) => selected.includes(p));
-  const caption = (p: string) => captions[p] ?? item.body;
+  const [day] = useState(() => indiaDay(Date.now()));
+  const caption = (p: string) =>
+    captions[p] ?? adaptCaption(item, desk, day, p) ?? item.body;
   return (
     <form
       className="version-form"

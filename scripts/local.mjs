@@ -46,6 +46,9 @@ const files = [
   "lib/media-store.ts",
   "app/versions.tsx",
   "app/versions.css",
+  "app/assistant.css",
+  "app/assistant.tsx",
+  "lib/assistant.ts",
   "app/media.css",
   "app/media.tsx",
   "app/stations.tsx",
@@ -59,6 +62,7 @@ const files = [
   "scripts/local.mjs",
   "scripts/setup.mjs",
   "scripts/schema.sql",
+  "tests/assistant.test.mjs",
   "tests/desk.test.mjs",
   "tests/workflow.test.mjs",
 ];
