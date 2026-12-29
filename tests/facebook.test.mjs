@@ -36,11 +36,22 @@ function store() {
             secret: values[2],
             status: "Verified",
           });
+        else if (sql.includes("SET feed=$1"))
+          Object.assign(row, {
+            feed: JSON.parse(values[0]),
+            sync_notice: values[1],
+            status: "Verified",
+            synced: row.revision,
+          });
+        else if (sql.includes("SET sync_notice=$1"))
+          Object.assign(row, { sync_notice: values[0], status: values[1] });
         else if (sql.includes("secret=NULL"))
           Object.assign(row, {
             page_id: null,
             secret: null,
             status: "Disconnected",
+            feed: [],
+            synced: null,
           });
         else if (sql.includes("status=$1")) row.status = values[0];
         else row.status = "Verified";
@@ -73,6 +84,7 @@ test("admin access is checked before calling Meta", async () => {
       "facebookConnectById",
       "facebookConnect",
       "facebookCheck",
+      "facebookSync",
       "facebookDisconnect",
     ])
       await assert.rejects(
@@ -256,4 +268,226 @@ test("direct lookup fails closed on a missing grant, wrong Page, token reuse or 
   assert.equal(db.row.secret, null);
   assert.equal(db.row.revision, 1);
   assert.deepEqual(db.events, []);
+});
+
+const original = {
+  id: page.id + "_987",
+  message: "टांडा से अकबरपुर",
+  created_time: "2026-12-29T21:00:00+0000",
+  permalink_url: "https://www.facebook.com/samiti/posts/987",
+  full_picture: "https://scontent.example.fbcdn.net/post.jpg?sig=abc",
+  shares: { count: 0 },
+  reactions: { summary: { total_count: 7 } },
+  comments: {
+    data: [{ message: "private comment" }],
+    summary: { total_count: 3 },
+  },
+};
+async function connected() {
+  process.env.ANRVS_SOCIAL_KEY = randomBytes(32).toString("hex");
+  const db = store();
+  await facebookAction(db, admin, confirm, directGraph);
+  return db;
+}
+function sync(db, getPosts, revision = db.row.revision) {
+  return facebookAction(
+    db,
+    admin,
+    {
+      action: "facebookSync",
+      pageId: page.id,
+      revision,
+      token: "ignored-client-token",
+      after: "ignore",
+    },
+    (path, fields, bearer, deadline, cursor) => {
+      if (path === "me") return directGraph(path, fields, bearer);
+      assert.equal(path, page.id + "/published_posts");
+      assert.equal(bearer, access);
+      assert.equal(cursor, undefined);
+      return getPosts(fields);
+    },
+  );
+}
+test("Facebook feed is read only, ordered, deduplicated and limited to public post fields", async () => {
+  const db = await connected();
+  const older = {
+    id: "102",
+    created_time: 1700000000,
+    full_picture: "https://fbcdn.net.attacker.invalid/x",
+    permalink_url: "https://www.facebook.com/a?access_token=private",
+  };
+  const result = await sync(db, (fields) => {
+    assert.match(fields, /comments\.limit\(0\)/);
+    return {
+      data: [older, original, original],
+      paging: { next: "private cursor" },
+    };
+  });
+  assert.equal(db.row.feed.length, 2);
+  const [first, second] = db.row.feed;
+  assert.equal(first.published, "2026-12-29T21:00:00.000Z");
+  assert.equal(first.photo, original.full_picture);
+  assert.equal(first.link, original.permalink_url);
+  assert.deepEqual([first.reactions, first.comments, first.shares], [7, 3, 0]);
+  assert.deepEqual(
+    [second.photo, second.comments, second.text],
+    [null, null, ""],
+  );
+  assert.equal(
+    second.link,
+    "https://www.facebook.com/" + page.id + "/posts/102",
+  );
+  assert.doesNotMatch(
+    JSON.stringify([db.row.feed, db.events, result]),
+    /token-for-test|private|attacker/,
+  );
+  await assert.rejects(
+    sync(db, () => assert.fail(), 2),
+    /changed/,
+  );
+  await sync(db, () => ({ data: [{ ...original, message: "Updated" }] }));
+  assert.equal(db.row.feed.length, 1);
+  assert.equal(db.row.feed[0].text, "Updated");
+  await sync(db, () => ({ data: [] }));
+  assert.deepEqual(db.row.feed, []);
+});
+test("Facebook feed retries fewer fields when summaries are denied", async () => {
+  const db = await connected();
+  let calls = 0;
+  await sync(db, (fields) => {
+    calls++;
+    if (fields.includes("reactions")) throw new PageError("Denied", 403, true);
+    return { data: [{ id: "15", created_time: "1760000000" }] };
+  });
+  assert.equal(calls, 5);
+  assert.equal(db.row.feed[0].reactions, null);
+  assert.equal(db.row.sync_notice, null);
+  assert.equal(db.row.status, "Verified");
+});
+test("Invalid responses and lost access keep the last successful feed until disconnect", async () => {
+  const db = await connected();
+  await sync(db, () => ({ data: [original] }));
+  const { feed, synced } = db.row;
+  for (const invalid of [
+    {},
+    { data: [{ ...original, id: "3_41" }] },
+    { data: [{ ...original, created_time: "invalid" }] },
+    { data: [{ ...original, message: access }] },
+    { data: Array(26).fill(original) },
+  ]) {
+    await sync(db, () => invalid);
+    assert.equal(db.row.feed, feed);
+    assert.equal(db.row.synced, synced);
+    assert.match(db.row.sync_notice, /failed/);
+  }
+  await sync(db, () => {
+    throw new PageError("denied", 403, true);
+  });
+  assert.match(db.row.sync_notice, /pages_read_engagement/);
+  assert.equal(db.row.status, "Verified");
+  let calls = 0;
+  await sync(db, () => {
+    calls++;
+    throw new PageError("expired", 400, true);
+  });
+  assert.equal(calls, 1);
+  assert.equal(db.row.status, "Reconnect");
+  assert.equal(db.row.feed, feed);
+  assert.equal(db.row.synced, synced);
+  await facebookAction(
+    db,
+    admin,
+    {
+      action: "facebookDisconnect",
+      pageId: page.id,
+      revision: db.row.revision,
+    },
+    () => assert.fail(),
+  );
+  assert.equal(db.row.synced, null);
+  assert.deepEqual(db.row.feed, []);
+});
+
+test("a rejected metric does not discard other counts or mix up posts", async () => {
+  for (const blocked of ["comments", "reactions", "shares"]) {
+    const db = await connected();
+    const calls = [];
+    await sync(db, (fields) => {
+      calls.push(fields);
+      if (fields.includes(blocked)) throw new PageError("No access", 403, true);
+      if (fields.includes("message"))
+        return {
+          data: [
+            { id: "21", created_time: 1700000001, message: "नया" },
+            { id: "22", created_time: 1700000000, message: "पुराना" },
+          ],
+        };
+      return {
+        data: [
+          {
+            id: "22",
+            shares: { count: 9 },
+            reactions: { summary: { total_count: 18 } },
+            comments: { summary: { total_count: 30 } },
+          },
+          { id: "23", shares: { count: 19 } },
+          { ...original, id: "21", message: "ignore this" },
+        ],
+      };
+    });
+    assert.equal(calls.length, 5);
+    assert.equal(db.row.sync_notice, null);
+    assert.equal(db.row.feed.length, 2);
+    const [a, b] = db.row.feed;
+    assert.equal(a.text, "नया");
+    assert.equal(a[blocked], null);
+    assert.equal(b[blocked], null);
+    for (const [field, expected] of Object.entries({
+      comments: [3, 30],
+      reactions: [7, 18],
+      shares: [0, 9],
+    })) {
+      if (field !== blocked) assert.deepEqual([a[field], b[field]], expected);
+    }
+    assert.doesNotMatch(
+      JSON.stringify(db.row.feed),
+      /private comment|ignore this/,
+    );
+  }
+});
+
+test("optional failures leave missing values unknown and expired tokens preserve the prior snapshot", async () => {
+  const db = await connected();
+  const fieldsFor = (fields) => {
+    if (fields.includes("message") && fields.includes("comments"))
+      throw new PageError("Denied", 403, true);
+    if (fields.includes("message"))
+      return { data: [{ id: "11", created_time: 1700000100 }] };
+    if (fields.includes("comments")) throw new PageError("Timeout", 502);
+    if (fields.includes("reactions"))
+      return {
+        data: [{ id: "11", reactions: { summary: { total_count: -5 } } }],
+      };
+    return { data: [{ id: "11", shares: { count: 6 } }] };
+  };
+  await sync(db, fieldsFor);
+  const { synced, feed } = db.row;
+  assert.equal(feed[0].comments, null);
+  assert.equal(feed[0].reactions, null);
+  assert.equal(feed[0].shares, 6);
+  await sync(db, (fields) => {
+    if (fields === "id,shares") throw new PageError("Expired", 400, true);
+    return fieldsFor(fields);
+  });
+  assert.equal(db.row.status, "Reconnect");
+  assert.equal(db.row.feed, feed);
+  assert.equal(db.row.synced, synced);
+});
+test("legacy count notice is informational and genuine failures stay visible", async () => {
+  const db = await connected();
+  db.row.sync_notice = "Some engagement counts are unavailable from Facebook.";
+  assert.equal((await facebookStatus(db)).sync_notice, null);
+  db.row.sync_notice = "Sync failed. Check your connection and retry.";
+  assert.equal((await facebookStatus(db)).sync_notice, db.row.sync_notice);
 });

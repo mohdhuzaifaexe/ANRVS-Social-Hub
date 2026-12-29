@@ -7,7 +7,7 @@ import {
 import https from "node:https";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import type { Member } from "./desk";
+import type { FacebookPost, Member } from "./desk";
 
 export class PageError extends Error {
   readonly status: number;
@@ -90,10 +90,12 @@ function readGraph(
   deadline: number,
   after?: string,
 ): Promise<unknown> {
-  if (path !== "me" && path !== "me/accounts") idSchema.parse(path);
+  const feed = /^\d{1,32}\/published_posts$/.test(path);
+  if (!feed && path !== "me" && path !== "me/accounts") idSchema.parse(path);
   const url = new URL("https://graph.facebook.com/v27.0/" + path);
   url.searchParams.set("fields", fields);
   if (path === "me/accounts") url.searchParams.set("limit", "100");
+  if (feed) url.searchParams.set("limit", "25");
   if (after) url.searchParams.set("after", after);
   const secret = process.env.META_APP_SECRET;
   if (secret)
@@ -143,6 +145,7 @@ function readGraph(
                 );
               if (
                 code === 10 ||
+                code === 283 ||
                 code === 200 ||
                 code === 100 ||
                 res.statusCode === 403
@@ -259,11 +262,156 @@ async function directPage(
   return { name, access: access.data };
 }
 
+const postFields = "id,message,created_time,permalink_url,full_picture";
+const metricFields = {
+  reactions: "reactions.limit(0).summary(total_count)",
+  comments: "comments.limit(0).summary(true)",
+  shares: "shares",
+} as const;
+const postId = z.string().regex(/^\d{1,32}(_\d{1,32})?$/);
+const totals = z.number().int().nonnegative().safe().nullish();
+const summary = z
+  .object({
+    summary: z.object({ total_count: totals }).nullish(),
+  })
+  .nullish();
+const metrics = z.object({
+  id: postId,
+  reactions: summary,
+  comments: summary,
+  shares: z.object({ count: totals }).nullish(),
+});
+const metricList = z.object({ data: z.array(metrics).max(25) });
+const published = z.object({
+  data: z
+    .array(
+      metrics.extend({
+        message: z.string().max(100000).nullish(),
+        created_time: z.union([z.string(), z.number()]),
+        permalink_url: z.string().nullish(),
+        full_picture: z.string().nullish(),
+      }),
+    )
+    .max(25),
+});
+
+function safeLink(value: string | null | undefined, photo = false) {
+  if (!value || value.length > 8192) return null;
+  try {
+    const url = new URL(value);
+    const host = photo ? "fbcdn.net" : "facebook.com";
+    if (
+      url.protocol !== "https:" ||
+      url.port ||
+      url.username ||
+      url.password ||
+      !(url.hostname === host || url.hostname.endsWith("." + host))
+    )
+      return null;
+    if (
+      Array.from(url.searchParams.keys()).some((k) =>
+        /access_token|appsecret_proof/i.test(k),
+      )
+    )
+      return null;
+    url.hash = "";
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+async function publishedPosts(
+  id: string,
+  token: string,
+  read: ReadGraph,
+  deadline: number,
+) {
+  const path = id + "/published_posts";
+  const load = (fields: string) => read(path, fields, token, deadline);
+  let body: unknown;
+  let separate = false;
+  try {
+    body = await load([postFields, ...Object.values(metricFields)].join(","));
+  } catch (e) {
+    if (!(e instanceof PageError) || e.status !== 403) throw e;
+    // Confirm basic read access before trying any optional fields again.
+    body = await load(postFields);
+    separate = true;
+  }
+  const parsed = published.safeParse(body);
+  if (!parsed.success) throw transient();
+  const unique = new Map<string, FacebookPost>();
+  for (const item of parsed.data.data) {
+    if (item.id.includes("_") && !item.id.startsWith(id + "_"))
+      throw transient();
+    const t = item.created_time;
+    const date = new Date(
+      typeof t === "number" || /^\d+$/.test(t) ? Number(t) * 1000 : t,
+    );
+    if (!Number.isFinite(date.valueOf())) throw transient();
+    const post: FacebookPost = {
+      id: item.id,
+      text: (item.message ?? "").replaceAll("\u0000", "").trim(),
+      published: date.toISOString(),
+      link:
+        safeLink(item.permalink_url) ??
+        "https://www.facebook.com/" + id + "/posts/" + item.id.split("_").pop(),
+      photo: safeLink(item.full_picture, true),
+      reactions: item.reactions?.summary?.total_count ?? null,
+      comments: item.comments?.summary?.total_count ?? null,
+      shares: item.shares?.count ?? null,
+    };
+    // Do not persist a credential even if a provider echoes one into an accepted field.
+    if (JSON.stringify(post).includes(token)) throw transient();
+    unique.set(post.id, post);
+  }
+
+  if (separate && unique.size) {
+    // One extra request per metric at most, never per post. All share the
+    // original deadline. Concurrent responses can contain different posts.
+    const keys = Object.keys(metricFields) as (keyof typeof metricFields)[];
+    await Promise.all(
+      keys.map(async (key) => {
+        let response: unknown;
+        try {
+          response = await load("id," + metricFields[key]);
+        } catch (e) {
+          if (e instanceof PageError && (e.status === 403 || e.status === 502))
+            return;
+          throw e;
+        }
+        const parsed = metricList.safeParse(response);
+        if (!parsed.success) return;
+        for (const item of parsed.data.data) {
+          const post = unique.get(item.id);
+          if (!post) continue;
+          const count =
+            key === "shares"
+              ? item.shares?.count
+              : item[key]?.summary?.total_count;
+          if (count != null) post[key] = count;
+        }
+      }),
+    );
+  }
+  return Array.from(unique.values()).sort((a, b) =>
+    b.published.localeCompare(a.published),
+  );
+}
+
 export async function facebookStatus(c: PoolClient) {
   const { rows } = await c.query(
-    "SELECT page_id,name,status,verified,checked,revision FROM facebook_connection WHERE slot=1",
+    "SELECT page_id,name,status,verified,checked,revision,synced,sync_notice FROM facebook_connection WHERE slot=1",
   );
-  return { ...rows[0], ready: hasKey() };
+  const status = { ...rows[0], ready: hasKey() };
+  // ANRVS-012 also saved this informational message on successful syncs.
+  if (
+    status.sync_notice ===
+    "Some engagement counts are unavailable from Facebook."
+  )
+    status.sync_notice = null;
+  return status;
 }
 export async function facebookAction(
   c: PoolClient,
@@ -281,6 +429,7 @@ export async function facebookAction(
       "facebookConnectById",
       "facebookConnect",
       "facebookCheck",
+      "facebookSync",
       "facebookDisconnect",
     ])
     .parse(input.action);
@@ -339,7 +488,7 @@ export async function facebookAction(
       name = await verify(id, access, read, deadline);
     }
     await c.query(
-      "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,sync_notice=NULL,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
       [id, name, sealPageToken(id, access)],
     );
     await event(
@@ -350,7 +499,7 @@ export async function facebookAction(
   if (!row.page_id) throw new PageError("No Facebook Page connected.", 409);
   if (action === "facebookDisconnect") {
     await c.query(
-      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
+      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,feed='[]'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
     );
     await event("disconnected Facebook Page · " + row.name);
     return {
@@ -359,8 +508,10 @@ export async function facebookAction(
     };
   }
   let name: string;
+  let access: string;
   try {
-    name = await verify(id, unseal(id, row.secret), read, deadline);
+    access = unseal(id, row.secret);
+    name = await verify(id, access, read, deadline);
   } catch (e) {
     if (!(e instanceof PageError)) throw e;
     const status = e.denied ? "Reconnect" : "Check failed";
@@ -370,7 +521,39 @@ export async function facebookAction(
     );
     if (row.status !== status)
       await event("could not verify Facebook Page · " + row.name);
-    return { message: e.message };
+    return { connectionError: e.message };
+  }
+  if (action === "facebookSync") {
+    let posts: FacebookPost[];
+    try {
+      posts = await publishedPosts(id, access, read, deadline);
+    } catch (e) {
+      if (!(e instanceof PageError)) throw e;
+      const expired = e.denied && e.status === 400;
+      const notice = expired
+        ? "Facebook rejected the token during the last sync."
+        : e.status === 403
+          ? "Meta denied post access. Check pages_read_engagement and the selected Page."
+          : "Sync failed. Check your connection and retry.";
+      await c.query(
+        "UPDATE facebook_connection SET sync_notice=$1,status=$2,checked=clock_timestamp(),verified=clock_timestamp(),revision=revision+1 WHERE slot=1",
+        [notice, expired ? "Reconnect" : "Verified"],
+      );
+      if (row.sync_notice !== notice)
+        await event("could not sync Facebook posts");
+      return { syncFailed: true };
+    }
+    await c.query(
+      "UPDATE facebook_connection SET feed=$1::jsonb,synced=clock_timestamp(),sync_notice=$2,name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      [JSON.stringify(posts), null, name],
+    );
+    await event("synced Facebook posts · " + posts.length);
+    return {
+      message:
+        "Facebook feed updated. Received " +
+        posts.length +
+        (posts.length === 1 ? " post." : " posts."),
+    };
   }
   await c.query(
     "UPDATE facebook_connection SET name=$1,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",

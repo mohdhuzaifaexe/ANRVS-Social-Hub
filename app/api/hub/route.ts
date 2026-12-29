@@ -275,6 +275,15 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
+    if (req.nextUrl.searchParams.has("facebookFeed")) {
+      const { rows } = await c.query(
+        "SELECT feed FROM facebook_connection WHERE slot=1 AND page_id IS NOT NULL AND revision::text=$1",
+        [req.nextUrl.searchParams.get("facebookFeed")],
+      );
+      if (!rows.length)
+        throw new Problem("Connection changed. Refresh the workspace.", 409);
+      return json({ posts: rows[0].feed });
+    }
     if (req.nextUrl.searchParams.has("image"))
       return readImage(c, req.nextUrl.searchParams);
     const media = (

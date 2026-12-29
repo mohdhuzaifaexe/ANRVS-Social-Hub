@@ -182,7 +182,7 @@ Apply on ANRVS-009 and restart the app. No new packages, database changes or API
 
 ## ANRVS-011 • Social accounts and Facebook Page verification
 
-This local development pilot connects one managed Facebook Page. The admin uses a temporary user token from Meta's Graph API Explorer. This is a manual developer connection. A hosted service would need its own sign-in flow and applicable Meta approvals. No feed imports, comment sync, posting, messaging or background polling are enabled. Instagram and X remain manual.
+This local development pilot connects one managed Facebook Page. The admin uses a temporary user token from Meta's Graph API Explorer. This is a manual developer connection. A hosted service would need its own sign-in flow and applicable Meta approvals. ANRVS-012 adds optional manual feed sync. Comment sync, posting, messaging and background polling remain disabled. Instagram and X remain manual.
 
 ### Local setup
 
@@ -212,3 +212,23 @@ Apply after ANRVS-011. Restart the local Hub. No dependency or database changes 
 3. Use **Check access** to verify the saved connection. Choose **Reconnect by Page ID** with a fresh user token if access expires. Reconnecting keeps the current Page ID fixed.
 
 This alternative to the list uses Meta's [direct Page lookup](https://www.postman.com/meta/facebook/http-request/23987686-3140b0f8-248a-4107-87ae-f321759ac3c7). During preview and again on confirmation, the server requests a Page token for the numeric ID and matches its /me identity to that ID. Preview returns only the verified name and ID. Only confirmation saves the encrypted Page token. Missing permissions and identity mismatches stop the connection. This verifies identity only. Publishing and replies remain manual.
+
+## ANRVS-012 • Facebook feed
+
+Apply after ANRVS-011A. Stop the app and back up important data before updating. Restart with START.cmd, or run `npm run setup` if you manage PostgreSQL separately. Setup adds the saved feed, last successful sync time and sync notice to the existing connection. It keeps the Page ID, encryption key and stored credential. No new dependencies.
+
+1. From the local admin session at http://127.0.0.1:3000, open **Social accounts → Facebook feed → Sync now**. The Hub checks the saved Page identity and reads up to 25 published Page posts in a single request to Meta's [Published Posts endpoint](https://developers.facebook.com/docs/graph-api/reference/page/published_posts/). It requests fewer fields if Meta refuses optional engagement summaries. No individual comments, profiles or provider paging links are stored. The Hub does not publish or reply.
+2. The team can search saved captions, filter posts with images, expand long captions, show more results and open original posts. Dates use IST. A dash marks an unavailable count. Counts are a snapshot from Meta and may change. Previews load directly from Meta's image CDN when viewed. Links can expire, so sync again to refresh them. The Hub stores preview URLs rather than image files.
+3. A successful sync replaces the previous snapshot, including when Meta returns an empty list. Duplicate post IDs appear once, sorted by publication time. Only posts returned by Meta are included. The feed covers recent results only. It is separate from editorial drafts, the approval queue and the calendar. Refresh reloads local state. Only **Sync now** fetches posts.
+4. A failed sync preserves the previous feed and last successful sync time. If prompted, use **Reconnect by Page ID** with a fresh user token and retry. If identity is verified but post access is denied, check the app's Page selection and `pages_read_engagement` grant. Do not share tokens or raw API responses. Only local admins can sync. Signed-in team members can view the saved feed.
+5. Disconnecting clears the saved feed and Page credential. It leaves team activity, drafts and the original Facebook content intact.
+
+For a quick check, sync twice and verify that the same post appears only once. Search for a word in a caption and open the original. Reload and check the last sync time. Viewer accounts should have no sync button.
+
+## ANRVS-012A • Partial Facebook engagement counts
+
+Apply on top of ANRVS-012, restart the Hub and choose **Social accounts → Facebook feed → Sync now**. No schema, dependency or permission changes are required.
+
+The Hub first requests the posts and counts together. If Meta rejects the field combination, the Hub reads the basic posts and then requests reactions, comments and shares separately under the same time limit. It matches counts to the saved posts by ID. This adds up to three summary requests for the entire feed. A returned zero stays zero. A dash means no count was returned. The feed names any metric unavailable across the entire snapshot.
+
+A successful refresh with missing counts no longer shows a stale-feed warning. If the basic feed fails or the token expires, the last successful snapshot remains visible. The Hub does not request individual comments or write to Facebook.

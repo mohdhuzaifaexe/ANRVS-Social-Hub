@@ -123,8 +123,20 @@ export type Entry = {
   source: string;
   document_date: string | null;
 };
+export type FacebookPost = {
+  id: string;
+  text: string;
+  published: string;
+  link: string;
+  photo: string | null;
+  reactions: number | null;
+  comments: number | null;
+  shares: number | null;
+};
 export type Desk = {
   facebook: {
+    synced: string | null;
+    sync_notice: string | null;
     page_id: string | null;
     name: string | null;
     status: "Disconnected" | "Verified" | "Reconnect" | "Check failed";

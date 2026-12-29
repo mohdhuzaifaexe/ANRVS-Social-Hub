@@ -303,6 +303,7 @@ export default function Home() {
       if (!d) return;
       if (data?.action === "planPost" && page === 7)
         setFocus({ day: String(data.day) });
+      if (result?.connectionError) setError(result.connectionError);
       if (result?.message) setNotice(result.message);
       const confirmations: Record<string, string> = {
         planPost: "Post planned",

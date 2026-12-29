@@ -136,3 +136,9 @@ CREATE TABLE IF NOT EXISTS facebook_connection (
    OR (status<>'Disconnected' AND page_id IS NOT NULL AND secret IS NOT NULL AND name IS NOT NULL))
 );
 INSERT INTO facebook_connection(slot) VALUES(1) ON CONFLICT DO NOTHING;
+
+-- ANRVS-012. A bounded snapshot belongs to the single connected Page.
+ALTER TABLE facebook_connection
+ ADD COLUMN IF NOT EXISTS feed jsonb NOT NULL DEFAULT '[]'::jsonb,
+ ADD COLUMN IF NOT EXISTS synced timestamptz,
+ ADD COLUMN IF NOT EXISTS sync_notice text;

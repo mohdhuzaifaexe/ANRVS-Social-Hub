@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Unlink,
 } from "lucide-react";
+import { FacebookFeed } from "./facebook-feed";
 import type { Desk } from "../lib/desk";
 
 type Page = { id: string; name: string };
@@ -363,9 +364,10 @@ export function Accounts({
                   <div className="fb-step">
                     <strong>Disconnect {fb.name}?</strong>
                     <p>
-                      This removes the stored Page token from the Hub. To revoke
-                      the app’s access on Facebook, also remove it in Facebook
-                      settings.
+                      This removes the stored Page token and synced feed from
+                      the Hub. It leaves drafts and Facebook posts unchanged. To
+                      revoke the app’s access on Facebook, also remove it in
+                      Facebook settings.
                     </p>
                     <div className="row">
                       <button disabled={disabled} onClick={reset}>
@@ -392,8 +394,8 @@ export function Accounts({
         <div className="account-info">
           <ShieldCheck />
           <span>
-            Page identity only. Publishing and replies are manual. No posts or
-            comments are imported.
+            Sync reads published Page posts. Publishing and replies remain
+            manual. The Hub does not import individual comments.
           </span>
         </div>
       </section>
@@ -409,6 +411,14 @@ export function Accounts({
         </div>
         <p>Prepare drafts, plan posts and track shared links in the Hub.</p>
       </section>
+      {linked && (
+        <FacebookFeed
+          fb={fb}
+          canSync={admin && local}
+          busy={disabled || step !== "idle"}
+          sync={() => save(action("facebookSync"))}
+        />
+      )}
       {admin && (
         <section className="panel account-steps">
           <h2>Facebook setup</h2>
