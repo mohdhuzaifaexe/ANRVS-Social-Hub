@@ -40,6 +40,8 @@ const files = [
   "app/layout.tsx",
   "app/page.tsx",
   "app/team.tsx",
+  "app/workspace.tsx",
+  "app/workspace.css",
   "app/globals.css",
   "lib/desk.ts",
   "lib/password.mjs",

@@ -1,8 +1,21 @@
 "use client";
 import { useEffect, useState } from "react";
+import {
+  Mark,
+  Branding,
+  Preview,
+  Notifications,
+  Loading,
+  useAppearance,
+} from "./workspace";
 import { Team } from "./team";
 import {
-  TrainFront,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+  Moon,
+  SlidersHorizontal,
+  Undo2,
   LayoutDashboard,
   Files,
   MessagesSquare,
@@ -58,7 +71,7 @@ const icons = [
   History,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
-const counts = ["Drafts", "In review", "Approved", "Shared"];
+const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
 const ist = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", {
     day: "numeric",
@@ -77,16 +90,6 @@ const blank = (reply = false): Draft => ({
   category: reply ? "Feedback" : "Demand",
   source: "",
 });
-const brand = (
-  <div className="brand">
-    <span>
-      <TrainFront size={24} />
-    </span>
-    <div>
-      Social Hub<small>ANRVS</small>
-    </div>
-  </div>
-);
 function tag(s: string) {
   return <span className={"tag t" + states.indexOf(s)}>{s}</span>;
 }
@@ -108,6 +111,51 @@ async function request(data?: Record<string, unknown>) {
   return value;
 }
 export default function Home() {
+  const { logo, dark, mini, night, collapse, changeLogo } = useAppearance();
+  const brand = (
+    <div className="brand">
+      <Mark logo={logo} />
+      <div>
+        Social Hub<small>ANRVS</small>
+      </div>
+    </div>
+  );
+  const [channel, setChannel] = useState(""),
+    [author, setAuthor] = useState(""),
+    [category, setCategory] = useState(""),
+    [advanced, setAdvanced] = useState(false);
+  const [toast, setToast] = useState("");
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(""), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+  const [today, setToday] = useState("");
+  useEffect(() => {
+    const update = () =>
+      setToday(
+        new Date().toLocaleDateString("en-IN", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          timeZone: "Asia/Kolkata",
+        }),
+      );
+    update();
+    const timer = setInterval(update, 60000);
+    return () => clearInterval(timer);
+  }, []);
+  function clearFilters() {
+    setChannel("");
+    setAuthor("");
+    setCategory("");
+    setStation("");
+    setFilter("");
+    setQuery("");
+    setAll(false);
+  }
+
   const [desk, setDesk] = useState<Desk | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false);
@@ -136,6 +184,9 @@ export default function Home() {
   function go(i: number, f = "") {
     close();
     setNotice("");
+    clearFilters();
+    setAdvanced(false);
+    setToast("");
     setPage(i);
     setFilter(f);
     setStation("");
@@ -159,6 +210,7 @@ export default function Home() {
   async function act(data?: Record<string, unknown>) {
     if (busy) return;
     setBusy(true);
+    setToast("");
     setNotice("");
     setError("");
     try {
@@ -190,7 +242,20 @@ export default function Home() {
       }
       const d = await load();
       close();
+      if (!d) return;
       if (result?.message) setNotice(result.message);
+      const confirmations: Record<string, string> = {
+        create: "Draft saved",
+        edit: "Changes saved",
+        submit: "Sent for review",
+        approve: "Approved",
+        return: "Changes requested",
+        shared: "Public link saved",
+      };
+      if (!data) setToast("Workspace refreshed");
+      else if (confirmations[String(data.action)])
+        setToast(confirmations[String(data.action)]);
+
       if (result?.code) {
         setCode(result.code);
         setInviteId(result.inviteId);
@@ -219,7 +284,7 @@ export default function Home() {
       {notice}
     </p>
   ) : null;
-  if (loading) return <main className="loading">Opening Social Hub…</main>;
+  if (loading) return <Loading />;
   if (savedCode)
     return (
       <main className="gate">
@@ -408,13 +473,25 @@ export default function Home() {
       (page !== 3 || i.state === "In review") &&
       (!filter || i.state === filter) &&
       (!station || i.station === station) &&
-      [i.title, i.body, i.incoming, i.writer, i.platform]
+      (!channel || i.platform === channel) &&
+      (!author || String(i.author) === author) &&
+      (!category || category === i.category) &&
+      [i.title, i.body, i.incoming, i.writer, i.platform, i.station, i.category]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
   const show =
-    page === 0 && !filter && !station && !query ? visible.slice(0, 6) : visible;
+    page === 0 &&
+    !all &&
+    !filter &&
+    !station &&
+    !query &&
+    !channel &&
+    !author &&
+    !category
+      ? visible.slice(0, 6)
+      : visible;
   const own = item?.author === me.id,
     edit = own && ["Draft", "Changes"].includes(item!.state);
   const change = (action: string, extra = {}) =>
@@ -440,7 +517,13 @@ export default function Home() {
     </>
   );
   return (
-    <div className="shell">
+    <div className={mini ? "shell mini" : "shell"}>
+      {toast && (
+        <div className="toast" role="status">
+          <CheckCircle2 />
+          {toast}
+        </div>
+      )}
       <aside inert={open} className={menu ? "open" : ""}>
         {brand}
         <p>
@@ -448,17 +531,29 @@ export default function Home() {
           <br />
           Vikas Samiti
         </p>
+        <button
+          className="collapse"
+          title={mini ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label={mini ? "Expand sidebar" : "Collapse sidebar"}
+          onClick={collapse}
+        >
+          {mini ? <PanelLeftOpen /> : <PanelLeftClose />}
+          <span>Collapse</span>
+        </button>
         <nav>
           {pages.map((p, i) => {
             const Icon = icons[i];
             return (
               <button
                 key={p}
+                title={p}
+                aria-label={p}
+                aria-current={page === i ? "page" : undefined}
                 className={page === i ? "active" : ""}
                 onClick={() => go(i)}
               >
                 <Icon />
-                {p}
+                <span>{p}</span>
                 {i === 3 && (
                   <em>{items.filter((t) => t.state === "In review").length}</em>
                 )}
@@ -496,9 +591,22 @@ export default function Home() {
           >
             <Menu />
           </button>
-          <h1>{pages[page]}</h1>
+          <div className="page-title">
+            <h1>{pages[page]}</h1>
+            <small>{today}</small>
+          </div>
           <button
-            className="refresh"
+            className="tool theme"
+            aria-label={dark ? "Light mode" : "Dark mode"}
+            title={dark ? "Light mode" : "Dark mode"}
+            onClick={night}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <Notifications desk={desk} select={setItem} />
+
+          <button
+            className="refresh tool"
             aria-label="Refresh"
             disabled={busy}
             onClick={() => act()}
@@ -508,10 +616,11 @@ export default function Home() {
           {write && page !== 4 && (
             <button
               className="primary"
+              aria-label={page === 2 ? "New reply" : "New post"}
               onClick={() => setDraft(blank(page === 2))}
             >
               <Plus />
-              {page === 2 ? "New reply" : "New post"}
+              <span>{page === 2 ? "New reply" : "New post"}</span>
             </button>
           )}
         </header>
@@ -543,8 +652,14 @@ export default function Home() {
             </div>
             <div className="stats">
               {counts.map((s, i) => {
-                const Icon = [NotebookPen, ListChecks, CheckCircle2, Send][i],
-                  f = states[i > 1 ? i + 1 : i];
+                const Icon = [
+                    NotebookPen,
+                    ListChecks,
+                    Undo2,
+                    CheckCircle2,
+                    Send,
+                  ][i],
+                  f = states[i];
                 return (
                   <button
                     className={filter === f ? "selected" : ""}
@@ -552,8 +667,10 @@ export default function Home() {
                     onClick={() => go(0, filter === f ? "" : f)}
                   >
                     <Icon />
-                    <span>{s}</span>
-                    <b>{items.filter((t) => t.state === f).length}</b>
+                    <div>
+                      <span>{s}</span>
+                      <b>{items.filter((t) => t.state === f).length}</b>
+                    </div>
                   </button>
                 );
               })}
@@ -615,7 +732,66 @@ export default function Home() {
                     ))}
                   </select>
                 )}
+                <button
+                  aria-label="More filters"
+                  className="filters-btn"
+                  title="More filters"
+                  aria-expanded={advanced}
+                  onClick={() => setAdvanced(!advanced)}
+                >
+                  <SlidersHorizontal />
+                  {[channel, author, category].filter(Boolean).length || null}
+                </button>
               </div>
+              {advanced && (
+                <div className="refine">
+                  <select
+                    aria-label="Platform filter"
+                    value={channel}
+                    onChange={(e) => setChannel(e.target.value)}
+                  >
+                    <option value="">All platforms</option>
+                    {platforms.map((c) => (
+                      <option key={c}>{c}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Author filter"
+                    value={author}
+                    onChange={(e) => setAuthor(e.target.value)}
+                  >
+                    <option value="">All writers</option>
+                    {desk.members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Category filter"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                  >
+                    <option value="">All categories</option>
+                    {categories.map((c) => (
+                      <option key={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {(filter ||
+                station ||
+                query ||
+                channel ||
+                author ||
+                category) && (
+                <div className="result-line">
+                  <small>{visible.length} matching</small>
+                  <button className="text" onClick={clearFilters}>
+                    Clear filters
+                  </button>
+                </div>
+              )}
               {show.map((t) => (
                 <button className="line" key={t.id} onClick={() => setItem(t)}>
                   <span className={"platform " + t.platform}>
@@ -635,6 +811,11 @@ export default function Home() {
                   <ChevronRight />
                 </button>
               ))}
+              {visible.length > show.length && (
+                <button className="text show-all" onClick={() => setAll(true)}>
+                  View all {visible.length} items <ChevronRight />
+                </button>
+              )}
               {!show.length && (
                 <div className="empty">
                   <Files />
@@ -668,15 +849,19 @@ export default function Home() {
             )}
           </div>
         ) : page === 4 ? (
-          <Team
-            desk={desk}
-            busy={busy}
-            act={act}
-            code={code}
-            inviteId={inviteId}
-            copy={copy}
-            copied={copied}
-          />
+          <>
+            {" "}
+            <Team
+              desk={desk}
+              busy={busy}
+              act={act}
+              code={code}
+              inviteId={inviteId}
+              copy={copy}
+              copied={copied}
+            />
+            {me.role === "Admin" && <Branding logo={logo} save={changeLogo} />}
+          </>
         ) : (
           <section className="panel">
             <h2>Latest 50 actions</h2>
@@ -691,7 +876,7 @@ export default function Home() {
       {open && (
         <div className="overlay">
           <section
-            className="dialog"
+            className={draft ? "dialog studio" : "dialog"}
             role="dialog"
             aria-modal="true"
             aria-label="Content details"
@@ -716,137 +901,142 @@ export default function Home() {
               </button>
             </div>
             {draft ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  change(item ? "edit" : "create", { draft });
-                }}
-              >
-                <div className="pair">
-                  <label>
-                    Station
-                    <select
-                      value={draft.station}
-                      onChange={(e) => {
-                        const station = e.target.value;
-                        const nextDraft = changeStation(draft, station);
-                        if (nextDraft) setDraft(nextDraft);
-                        else if (
-                          confirm(
-                            "Keep your text and change the station to " +
-                              station +
-                              "? Check the wording and source before saving.",
-                          )
-                        )
-                          patch({ station });
-                      }}
-                    >
-                      {stations.map((s) => (
-                        <option key={s}>{s}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Platform
-                    <select
-                      value={draft.platform}
-                      onChange={(e) => {
-                        const p = e.target.value,
-                          idx = stations.indexOf(
-                            draft.station as (typeof stations)[number],
-                          );
-                        patch(
-                          draft.kind === "Post" &&
-                            draft.body === idea(idx, draft.platform).body
-                            ? { body: idea(idx, p).body, platform: p }
-                            : { platform: p },
-                        );
-                      }}
-                    >
-                      {platforms.map((s) => (
-                        <option key={s}>{s}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <label>
-                  Internal title
-                  <input
-                    value={draft.title}
-                    maxLength={140}
-                    required
-                    placeholder="e.g. Tanda passenger service"
-                    onChange={(e) => patch({ title: e.target.value })}
-                  />
-                </label>
-                {draft.kind === "Reply" && (
-                  <>
+              <div className="studio-grid">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    change(item ? "edit" : "create", { draft });
+                  }}
+                >
+                  <div className="pair">
                     <label>
-                      Original comment
-                      <textarea
-                        required
-                        rows={3}
-                        maxLength={3000}
-                        value={draft.incoming}
-                        placeholder="Paste a comment without personal information"
-                        onChange={(e) => patch({ incoming: e.target.value })}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="text"
-                      disabled={!draft.incoming.trim()}
-                      onClick={() => {
-                        if (
-                          !draft.body ||
-                          confirm(
-                            "Replace the current text with a Hindi template?",
+                      Station
+                      <select
+                        value={draft.station}
+                        onChange={(e) => {
+                          const station = e.target.value;
+                          const nextDraft = changeStation(draft, station);
+                          if (nextDraft) setDraft(nextDraft);
+                          else if (
+                            confirm(
+                              "Keep your text and change the station to " +
+                                station +
+                                "? Check the wording and source before saving.",
+                            )
                           )
-                        )
-                          patch({ body: suggest(draft.incoming) });
-                      }}
+                            patch({ station });
+                        }}
+                      >
+                        {stations.map((s) => (
+                          <option key={s}>{s}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Platform
+                      <select
+                        value={draft.platform}
+                        onChange={(e) => {
+                          const p = e.target.value,
+                            idx = stations.indexOf(
+                              draft.station as (typeof stations)[number],
+                            );
+                          patch(
+                            draft.kind === "Post" &&
+                              draft.body === idea(idx, draft.platform).body
+                              ? { body: idea(idx, p).body, platform: p }
+                              : { platform: p },
+                          );
+                        }}
+                      >
+                        {platforms.map((s) => (
+                          <option key={s}>{s}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label>
+                    Internal title
+                    <input
+                      value={draft.title}
+                      maxLength={140}
+                      required
+                      placeholder="e.g. Tanda passenger service"
+                      onChange={(e) => patch({ title: e.target.value })}
+                    />
+                  </label>
+                  {draft.kind === "Reply" && (
+                    <>
+                      <label>
+                        Original comment
+                        <textarea
+                          required
+                          rows={3}
+                          maxLength={3000}
+                          value={draft.incoming}
+                          placeholder="Paste a comment without personal information"
+                          onChange={(e) => patch({ incoming: e.target.value })}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="text"
+                        disabled={!draft.incoming.trim()}
+                        onClick={() => {
+                          if (
+                            !draft.body ||
+                            confirm(
+                              "Replace the current text with a Hindi template?",
+                            )
+                          )
+                            patch({ body: suggest(draft.incoming) });
+                        }}
+                      >
+                        <PenLine /> Use Hindi reply template
+                      </button>
+                    </>
+                  )}
+                  <label>
+                    {draft.kind} text
+                    <textarea
+                      lang="hi"
+                      dir="auto"
+                      required
+                      rows={5}
+                      value={draft.body}
+                      maxLength={5000}
+                      onChange={(e) => patch({ body: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Category
+                    <select
+                      value={draft.category}
+                      onChange={(e) => patch({ category: e.target.value })}
                     >
-                      <PenLine /> Use Hindi reply template
-                    </button>
-                  </>
-                )}
-                <label>
-                  {draft.kind} text
-                  <textarea
-                    required
-                    rows={5}
-                    value={draft.body}
-                    maxLength={5000}
-                    onChange={(e) => patch({ body: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Category
-                  <select
-                    value={draft.category}
-                    onChange={(e) => patch({ category: e.target.value })}
-                  >
-                    {categories.map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Source link{" "}
-                  {draft.category === "Official update"
-                    ? "· required before review"
-                    : "· optional"}
-                  <input
-                    type="url"
-                    value={draft.source}
-                    placeholder="https://"
-                    onChange={(e) => patch({ source: e.target.value })}
-                  />
-                </label>
-                <button className="primary" disabled={busy}>
-                  Save draft
-                </button>
-              </form>
+                      {categories.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Source link{" "}
+                    {draft.category === "Official update"
+                      ? "· required before review"
+                      : "· optional"}
+                    <input
+                      type="url"
+                      value={draft.source}
+                      placeholder="https://"
+                      onChange={(e) => patch({ source: e.target.value })}
+                    />
+                  </label>
+                  <button className="primary" disabled={busy}>
+                    Save draft
+                  </button>
+                </form>
+                <Preview draft={draft} logo={logo} />
+              </div>
             ) : (
               item && (
                 <div className="details">
@@ -857,7 +1047,9 @@ export default function Home() {
                     {item.category}
                   </p>
                   {item.incoming && <blockquote>{item.incoming}</blockquote>}
-                  <div className="body">{item.body}</div>
+                  <div className="body" dir="auto">
+                    {item.body}
+                  </div>
                   {item.source && (
                     <a
                       href={item.source}

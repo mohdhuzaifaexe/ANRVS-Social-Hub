@@ -105,3 +105,13 @@ If setup reports a connection error, check the PostgreSQL service, local port an
 ## Scope
 
 This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and there is no permanent media store. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, scheduling, live analytics or connected AI.
+
+## ANRVS-005 • Editorial dashboard
+
+The update is frontend only. Restart START.cmd after patching. Existing posts, access roles, invitation rules and database settings stay in place.
+
+- Select a status card to filter all work, including items returned for changes. Search English or Hindi text and combine station, status, platform, author and category. Clear filters resets the results. View all expands the six recent items.
+- The bell opens an in-app task list for your account. It shows your returned and approved drafts and, for reviewers, other authors' submissions. Choose an item to open it. Use Refresh to check for changes from teammates. These are internal tasks, without background push notifications or external comment sync.
+- New post and Draft reply show a live text preview. Switching platforms only rewrites the original unedited post template. The counter reports Unicode code points, not a publishing limit. The social previews are illustrative. No posts or messages are sent. On narrow screens the preview sits below the form.
+- Light or dark mode and desktop sidebar preferences use local browser storage. On a phone use the menu and the plus button.
+- The admin can select a PNG, JPEG or WebP file up to 500 KB under Team → Samiti logo. This is local to the browser, including the sign-in screen. Remove restores the train icon. The image is never uploaded. Use only the public Samiti logo, especially on shared computers.
