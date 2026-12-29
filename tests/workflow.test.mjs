@@ -203,6 +203,128 @@ test(
         assert.ok(!JSON.stringify(overview).includes(newPassword));
       },
     );
+    await t.test(
+      "only admin sees pending invite IDs and may revoke them",
+      async () => {
+        const issued = await call(admin, { action: "invite", role: "Creator" });
+        const view = await call(admin);
+        assert.ok(view.invites.some((i) => i.invite_id === issued.inviteId));
+        assert.ok(!JSON.stringify(view).includes(issued.code));
+        assert.deepEqual((await call(viewer)).invites, []);
+        const revoke = { action: "revokeInvite", inviteId: issued.inviteId };
+        await call(viewer, revoke, 403);
+        await call(admin, revoke);
+        await call(admin, revoke, 409);
+        await call(
+          "",
+          {
+            action: "join",
+            name: "unused",
+            password: random(),
+            code: issued.code,
+          },
+          400,
+        );
+      },
+    );
+    const issueRecovery = async () =>
+      (
+        await call(client, {
+          action: "newRecovery",
+          currentPassword: account.password,
+        })
+      ).recoveryCode;
+    const reset = (recovery, password) => ({
+      action: "recover",
+      name: account.name,
+      recovery,
+      password,
+    });
+    await t.test(
+      "replacing an offline code invalidates its predecessor",
+      async () => {
+        await call(
+          client,
+          { action: "newRecovery", currentPassword: random() },
+          403,
+        );
+        const old = await issueRecovery();
+        const fresh = await issueRecovery();
+        assert.notEqual(old, fresh);
+        const own = await call(client);
+        assert.equal(own.hasRecovery, true);
+        assert.ok(!JSON.stringify(own).includes(fresh));
+        assert.ok(!JSON.stringify(await call(admin)).includes(fresh));
+        await call("", reset(old, random()), 400);
+      },
+    );
+    await t.test(
+      "recovery is single-use, rotates the code and ends existing sessions",
+      async () => {
+        const recovery = await issueRecovery();
+        const newPassword = random();
+        const result = await call("", reset(recovery, newPassword));
+        assert.equal(result.recovered, true);
+        assert.ok(result.recoveryCode && result.recoveryCode !== recovery);
+        await call(client, null, 401);
+        await call("", reset(recovery, random()), 400);
+        account.password = newPassword;
+        client = await login();
+        const nextPassword = random();
+        await call(client, {
+          action: "password",
+          currentPassword: newPassword,
+          newPassword: nextPassword,
+        });
+        account.password = nextPassword;
+        client = await login();
+        assert.equal((await call(client)).hasRecovery, false);
+        await call("", reset(result.recoveryCode, random()), 400);
+      },
+    );
+    await t.test(
+      "failed recovery is throttled independently from sign-in",
+      async () => {
+        // A separate member starts with no failures from code-rotation tests.
+        const isolated = {
+          name: "limit" + random().slice(0, 10),
+          password: random(),
+        };
+        const invitation = await call(admin, {
+          action: "invite",
+          role: "Viewer",
+        });
+        const local = await call("", {
+          action: "join",
+          code: invitation.code,
+          ...isolated,
+        });
+        const saved = await call(local.cookie, {
+          action: "newRecovery",
+          currentPassword: isolated.password,
+        });
+        const invalid = {
+          ...reset("invalid-fixture", random()),
+          name: isolated.name,
+        };
+        for (let i = 0; i < 5; i++) await call("", invalid, 400);
+        await call("", { ...invalid, recovery: saved.recoveryCode }, 429);
+        await call("", { action: "login", ...isolated });
+      },
+    );
+    await t.test(
+      "five failed logins pause only that test account",
+      async () => {
+        const fixture = {
+          action: "login",
+          name: account.name.toUpperCase(),
+          password: "invalid-fixture",
+        };
+        for (let i = 0; i < 5; i++) await call("", fixture, 401);
+        await call("", { action: "login", ...account }, 429);
+        assert.equal((await call(admin)).me.role, "Admin");
+      },
+    );
     await t.test("platform link, activity and logout", async () => {
       await call(
         admin,

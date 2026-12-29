@@ -121,6 +121,9 @@ export default function Home() {
     [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null),
     [item, setItem] = useState<Item | null>(null);
+  const [recover, setRecover] = useState(false);
+  const [savedCode, setSavedCode] = useState("");
+  const [inviteId, setInviteId] = useState(0);
   const [code, setCode] = useState(""),
     [copied, setCopied] = useState(false),
     [chosen, choose] = useState<number | null>(null);
@@ -139,6 +142,7 @@ export default function Home() {
     setMenu(false);
     setQuery("");
     setCode("");
+    setSavedCode("");
     window.scrollTo(0, 0);
   }
   async function load() {
@@ -159,6 +163,19 @@ export default function Home() {
     setError("");
     try {
       const result = data ? await request(data) : null;
+      if (result?.recovered) {
+        setDesk(null);
+        setJoin(false);
+        setRecover(false);
+        go(0);
+        setSavedCode(result.recoveryCode);
+        return;
+      }
+      if (result?.recoveryCode) {
+        setSavedCode(result.recoveryCode);
+        setCopied(false);
+        return;
+      }
       if (data?.action === "logout" || result?.signedOut) {
         setDesk(null);
         setJoin(false);
@@ -174,7 +191,10 @@ export default function Home() {
       const d = await load();
       close();
       if (result?.message) setNotice(result.message);
-      if (result?.code) setCode(result.code);
+      if (result?.code) {
+        setCode(result.code);
+        setInviteId(result.inviteId);
+      } else if (!d?.invites.some((i) => i.invite_id === inviteId)) setCode("");
       if (result?.id && d)
         setItem(d.items.find((i) => i.id === result.id) || null);
     } catch (e) {
@@ -200,6 +220,41 @@ export default function Home() {
     </p>
   ) : null;
   if (loading) return <main className="loading">Opening Social Hub…</main>;
+  if (savedCode)
+    return (
+      <main className="gate">
+        <section className="backup-panel">
+          <h2>
+            {desk
+              ? "Save your recovery code"
+              : "Password reset. Save your new code"}
+          </h2>
+          <p>
+            This code is shown once and replaces the previous code. Store it
+            privately, separate from your password. Do not share screenshots.
+          </p>
+          <code>{savedCode}</code>
+          {alert}
+          <button onClick={() => copy(savedCode)}>
+            <Copy />
+            {copied ? "Copied" : "Copy recovery code"}
+          </button>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => {
+              setSavedCode("");
+              setCopied(false);
+              setError("");
+              if (desk) void act();
+              else setNotice("Sign in with your new password.");
+            }}
+          >
+            I saved my code
+          </button>
+        </section>
+      </main>
+    );
   if (!desk)
     return (
       <main className="gate">
@@ -215,15 +270,46 @@ export default function Home() {
             </div>
           </div>
           <form
+            key={recover ? "recover" : join ? "join" : "login"}
             onSubmit={(e) => {
               e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              if (recover && data.get("confirm") !== data.get("password")) {
+                setError("The new passwords do not match.");
+                return;
+              }
+              data.delete("confirm");
               act({
-                action: join ? "join" : "login",
-                ...Object.fromEntries(new FormData(e.currentTarget)),
+                action: recover ? "recover" : join ? "join" : "login",
+                ...Object.fromEntries(data),
               });
             }}
           >
-            <h2>{join ? "Join the team" : "Team sign in"}</h2>
+            <h2>
+              {recover
+                ? "Reset password"
+                : join
+                  ? "Join the team"
+                  : "Team sign in"}
+            </h2>
+            {recover && (
+              <>
+                <p>
+                  Use the single-use code you saved under Team. This will sign
+                  you out everywhere.
+                </p>
+                <label>
+                  Saved recovery code
+                  <input
+                    name="recovery"
+                    type="password"
+                    autoComplete="off"
+                    required
+                    maxLength={128}
+                  />
+                </label>
+              </>
+            )}
             {join && (
               <label>
                 Invitation code
@@ -241,32 +327,63 @@ export default function Home() {
               />
             </label>
             <label>
-              Password
+              {recover ? "New password" : "Password"}
               <input
                 required
                 name="password"
                 minLength={12}
                 maxLength={128}
                 type="password"
-                autoComplete={join ? "new-password" : "current-password"}
-                placeholder={join ? "At least 12 characters" : ""}
+                autoComplete={
+                  recover || join ? "new-password" : "current-password"
+                }
+                placeholder={recover || join ? "At least 12 characters" : ""}
               />
             </label>
+            {recover && (
+              <label>
+                Confirm new password
+                <input
+                  required
+                  type="password"
+                  name="confirm"
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={128}
+                />
+              </label>
+            )}
             {alert}
             <button className="primary" disabled={busy}>
-              {join ? "Create account" : "Sign in"}
+              {recover ? "Reset password" : join ? "Create account" : "Sign in"}
               <ArrowRight />
             </button>
             <button
               type="button"
               className="text"
               onClick={() => {
-                setJoin(!join);
+                setJoin(!recover && !join);
+                setRecover(false);
                 setError("");
+                setNotice("");
               }}
             >
-              {join ? "Back to sign in" : "Use an invitation code"}
+              {recover || join ? "Back to sign in" : "Use an invitation code"}
             </button>
+            {!join && !recover && (
+              <button
+                type="button"
+                disabled={busy}
+                className="text"
+                onClick={() => {
+                  setRecover(true);
+                  setError("");
+                  setNotice("");
+                }}
+              >
+                Forgot password?
+              </button>
+            )}
           </form>
         </section>
       </main>
@@ -556,6 +673,7 @@ export default function Home() {
             busy={busy}
             act={act}
             code={code}
+            inviteId={inviteId}
             copy={copy}
             copied={copied}
           />

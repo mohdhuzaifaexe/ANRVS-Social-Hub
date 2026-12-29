@@ -58,9 +58,20 @@ Setup creates tables and prints a random admin password on the first run. Save i
 After applying the patch, stop the running Next.js app with Ctrl+C and relaunch START.cmd in the project directory. The launcher runs the additive schema update before starting Next.js. With the alternative DATABASE_URL setup, run npm run setup against the same database before restarting. Existing members start active. A last sign-in time appears from the next successful login.
 
 - In Team, open Manage access for a non-admin to change a role, sign out all their sessions, suspend them or reactivate them. Role changes require a fresh login. Suspension keeps posts, replies and activity. The admin account cannot be suspended or demoted here.
-- Under Your account, sign out other sessions or change your own password. Changing a password requires the current password and signs out all sessions. Keep the new one privately. Password recovery is still pending.
+- Under Your account, sign out other sessions or change your own password. Changing a password requires the current password and signs out all sessions. Keep the new one privately. A password change cancels a previously saved recovery code.
 - Counts represent unexpired sessions, including sessions from recently closed tabs. They do not indicate who is online. A revoked browser may continue displaying its current page until refresh, but the next server request requires sign-in.
 - All members can see the shared activity feed. The admin and the individual member can see that member’s session count and last login time.
+
+## Sign-in and invitation controls • ANRVS-004B
+
+Apply this update on top of ANRVS-004A with the app stopped. Launch START.cmd again so the existing private database gets the new fields. For a manually configured database, run npm run setup before restarting the server.
+
+1. **Prepare now**. In Team → Your account → Recovery code, confirm your current password and generate a code. Save it privately offline before closing the page. Every member does this separately. Each code is displayed only once. The database stores a digest.
+2. **Recover later**. On the sign-in page choose Forgot password?, enter your username and saved code, then set a different password. All sessions end. Save the replacement code before signing in. Replacing a code, using it, or changing your password invalidates the previous one. After a regular password change, generate a code again.
+3. **Sign-in limits**. Five failed password checks for one username within a five-minute window pause further attempts until that window ends. This includes current-password checks under Team. Recovery attempts have their own limit. Successful sign-in clears the password failure count. The limits do not suspend a member or erase data.
+4. **Cancel unused invitations**. The admin can see pending invitation numbers, roles and expiry times in Team. Revoke the matching invitation number. Reuse is rejected. Revoking an invite cannot remove someone who already joined. Use Manage access to suspend a member instead.
+
+This recovery option must be prepared before losing your password. There is no email, SMS, two-factor login or automatic recovery if you lose both the password and recovery code. Treat the code like a password. Never send it in a screenshot or chat.
 
 ## Try a two-person review
 
@@ -89,8 +100,8 @@ $env:TEST_ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'D
 try { npm test } finally { Remove-Item Env:TEST_ADMIN_PASSWORD, Env:HUB_URL }
 ```
 
-If setup reports a connection error, check the PostgreSQL service, local port and database name. If PowerShell blocks npm.ps1, use npm.cmd instead. If the admin password was lost, this pilot has no self-service recovery. Do not delete an existing database to start over.
+If setup reports a connection error, check the PostgreSQL service, local port and database name. If PowerShell blocks npm.ps1, use npm.cmd instead. If you forgot the admin password, use the recovery code you saved earlier. Do not delete an existing database to start over.
 
 ## Scope
 
-This is a development pilot. Keep it on loopback. Public deployment needs rate limiting, HTTPS, invitation revocation and password recovery, backups, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and there is no permanent media store. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, scheduling, live analytics or connected AI.
+This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and there is no permanent media store. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, scheduling, live analytics or connected AI.

@@ -31,3 +31,14 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT tru
 ALTER TABLE members ADD COLUMN IF NOT EXISTS access_version integer NOT NULL DEFAULT 1;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS last_login timestamptz;
 CREATE INDEX IF NOT EXISTS sessions_by_member ON sessions(member, expires);
+
+-- ANRVS-004B. Keep the issued invite tokens private, even from the admin list.
+ALTER TABLE invites ADD COLUMN IF NOT EXISTS invite_id integer GENERATED ALWAYS AS IDENTITY;
+CREATE UNIQUE INDEX IF NOT EXISTS invites_by_id ON invites(invite_id);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS recovery_hash text;
+CREATE TABLE IF NOT EXISTS auth_limits (
+ bucket text PRIMARY KEY,
+ failures integer NOT NULL DEFAULT 0,
+ until_time timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_limits_expiry ON auth_limits(until_time);

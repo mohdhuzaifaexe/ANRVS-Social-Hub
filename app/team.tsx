@@ -9,6 +9,7 @@ type Props = {
   busy: boolean;
   act: (data: Record<string, unknown>) => Promise<void>;
   code: string;
+  inviteId: number;
   copy: (text: string) => Promise<void>;
   copied: boolean;
 };
@@ -23,7 +24,7 @@ const date = (iso: string) =>
     minute: "2-digit",
   }) + " IST";
 
-export function Team({ desk, busy, act, code, copy, copied }: Props) {
+export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
   const { me, members } = desk;
   const self = members.find((m) => m.id === me.id);
   const [passwordError, setPasswordError] = useState("");
@@ -176,6 +177,47 @@ export function Team({ desk, busy, act, code, copy, copied }: Props) {
           </button>
           <details>
             <summary>
+              <KeyRound /> Recovery code
+            </summary>
+            <p>
+              {desk.hasRecovery
+                ? "A recovery code is active. Generating a new one cancels the old one."
+                : "No recovery code saved yet. Generate one now to reset a forgotten password."}
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (
+                  desk.hasRecovery &&
+                  !confirm("Replace your current recovery code?")
+                )
+                  return;
+                const currentPassword = new FormData(e.currentTarget).get(
+                  "currentPassword",
+                );
+                e.currentTarget.reset();
+                void act({ action: "newRecovery", currentPassword });
+              }}
+            >
+              <label>
+                Verify password
+                <input
+                  type="password"
+                  name="currentPassword"
+                  autoComplete="current-password"
+                  required
+                  maxLength={128}
+                />
+              </label>
+              <button disabled={busy} className="primary">
+                {desk.hasRecovery
+                  ? "Replace recovery code"
+                  : "Generate recovery code"}
+              </button>
+            </form>
+          </details>
+          <details>
+            <summary>
               <KeyRound /> Change password
             </summary>
             <form
@@ -230,7 +272,7 @@ export function Team({ desk, busy, act, code, copy, copied }: Props) {
               {passwordError && <p role="alert">{passwordError}</p>}
               <p>
                 Changing your password signs you out on every device, including
-                this one.
+                this one. Generate a fresh recovery code after signing back in.
               </p>
               <button className="primary" disabled={busy}>
                 Change password and sign out
@@ -266,6 +308,7 @@ export function Team({ desk, busy, act, code, copy, copied }: Props) {
             </button>
             {code && (
               <>
+                <small>Invitation #{inviteId}</small>
                 <code>{code}</code>
                 <button type="button" onClick={() => copy(code)}>
                   {copied ? "Copied" : "Copy code"}
@@ -273,6 +316,36 @@ export function Team({ desk, busy, act, code, copy, copied }: Props) {
               </>
             )}
           </form>
+        )}
+        {me.role === "Admin" && (
+          <section className="panel">
+            <h2>Pending invites · {desk.invites.length}</h2>
+            {!desk.invites.length && <p>No unused invitations.</p>}
+            {desk.invites.map((inv) => (
+              <div key={inv.invite_id} className="entry invite-entry">
+                <div className="subject">
+                  <b>
+                    #{inv.invite_id} · {inv.role}
+                  </b>
+                  <small>Expires {date(inv.expires)}</small>
+                </div>
+                <button
+                  className="warn"
+                  aria-label={"Revoke invite " + inv.invite_id}
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm("Cancel invitation #" + inv.invite_id + "?"))
+                      void act({
+                        action: "revokeInvite",
+                        inviteId: inv.invite_id,
+                      });
+                  }}
+                >
+                  Revoke
+                </button>
+              </div>
+            ))}
+          </section>
         )}
         <section className="panel role-guide">
           <h2>Team permissions</h2>

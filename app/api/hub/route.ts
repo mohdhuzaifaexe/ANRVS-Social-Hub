@@ -131,6 +131,44 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     c?.release();
   }
 }
+// All callers lock the member before touching these counters. A failed
+// authentication returns JSON so db() commits its counter instead of rolling back.
+async function checkLimit(c: PoolClient, bucket: string) {
+  await c.query("DELETE FROM auth_limits WHERE until_time<=now()");
+  const row = (
+    await c.query(
+      `INSERT INTO auth_limits(bucket,until_time) VALUES ($1,now()+interval '5 minutes')
+     ON CONFLICT(bucket) DO UPDATE SET bucket=excluded.bucket
+     RETURNING failures,ceil(extract(epoch FROM until_time-now()))::int AS seconds`,
+      [bucket],
+    )
+  ).rows[0];
+  if (row.failures < 5) return null;
+  const seconds = Math.max(1, row.seconds);
+  const res = json(
+    {
+      error: "Too many failed attempts. Try again in " + seconds + " seconds.",
+    },
+    429,
+  );
+  res.headers.set("Retry-After", String(seconds));
+  return res;
+}
+async function failure(
+  c: PoolClient,
+  bucket: string,
+  message: string,
+  status: number,
+) {
+  await c.query("UPDATE auth_limits SET failures=failures+1 WHERE bucket=$1", [
+    bucket,
+  ]);
+  return json({ error: message }, status);
+}
+const dummySecret = random() + "." + "0".repeat(128);
+const clearLimit = (c: PoolClient, bucket: string) =>
+  c.query("DELETE FROM auth_limits WHERE bucket=$1", [bucket]);
+
 export async function GET(req: NextRequest) {
   return db(async (c) => {
     const me = await current(req, c);
@@ -154,7 +192,21 @@ export async function GET(req: NextRequest) {
         "SELECT e.id,e.action,e.happened,m.name,i.title FROM events e JOIN members m ON e.actor=m.id LEFT JOIN items i ON e.item=i.id ORDER BY e.id DESC LIMIT 50",
       )
     ).rows;
-    return json({ me, members, items, events });
+    const invites =
+      me.role === "Admin"
+        ? (
+            await c.query(
+              "SELECT invite_id,role,expires FROM invites WHERE expires>now() ORDER BY invite_id DESC",
+            )
+          ).rows
+        : [];
+    const hasRecovery = (
+      await c.query(
+        "SELECT recovery_hash IS NOT NULL AS ready FROM members WHERE id=$1",
+        [me.id],
+      )
+    ).rows[0].ready;
+    return json({ me, members, items, events, invites, hasRecovery });
   });
 }
 export async function POST(req: NextRequest) {
@@ -171,6 +223,38 @@ export async function POST(req: NextRequest) {
     return json({ error: "Invalid request." }, 400);
   return db(async (c) => {
     const { action } = input;
+    if (action === "recover") {
+      const { name, password } = account.parse(input);
+      const recovery = z.string().trim().min(1).max(128).parse(input.recovery);
+      const member = (
+        await c.query(
+          "SELECT id,secret,recovery_hash FROM members WHERE name=$1 AND active FOR UPDATE",
+          [name],
+        )
+      ).rows[0];
+      const bucket = "recover:" + digest(name);
+      const wait = await checkLimit(c, bucket);
+      if (wait) return wait;
+      if (!member?.recovery_hash || member.recovery_hash !== digest(recovery))
+        return failure(c, bucket, "Check the username and recovery code.", 400);
+      if (await matches(password, member.secret))
+        throw new Problem("Choose a different password.");
+      const replacement = random();
+      await c.query(
+        "UPDATE members SET secret=$1,recovery_hash=$2 WHERE id=$3",
+        [await hashPassword(password), digest(replacement), member.id],
+      );
+      await c.query("DELETE FROM sessions WHERE member=$1", [member.id]);
+      await clearLimit(c, bucket);
+      await clearLimit(c, "login:" + digest(name));
+      await c.query(
+        "INSERT INTO events(actor,action) VALUES($1,'recovered their account and signed out everywhere')",
+        [member.id],
+      );
+      const res = json({ recovered: true, recoveryCode: replacement });
+      res.cookies.delete("hub_session");
+      return res;
+    }
     if (action === "login" || action === "join") {
       const { name, password } = account.parse(input);
       let id: number;
@@ -200,8 +284,13 @@ export async function POST(req: NextRequest) {
             [name],
           )
         ).rows[0];
-        if (!member || !(await matches(password, member.secret)))
-          throw new Problem("Check your username and password.", 401);
+        const bucket = "login:" + digest(name);
+        const wait = await checkLimit(c, bucket);
+        if (wait) return wait;
+        const correct = await matches(password, member?.secret ?? dummySecret);
+        if (!member || !correct)
+          return failure(c, bucket, "Check your username and password.", 401);
+        await clearLimit(c, bucket);
         id = member.id;
       }
       await c.query("UPDATE members SET last_login=now() WHERE id=$1", [id]);
@@ -230,39 +319,71 @@ export async function POST(req: NextRequest) {
       res.cookies.delete("hub_session");
       return res;
     }
+    if (action === "revokeInvite") {
+      if (me.role !== "Admin")
+        throw new Problem("Only admins can revoke invitations.", 403);
+      const id = integer.parse(input.inviteId);
+      const revoked = await c.query(
+        "DELETE FROM invites WHERE invite_id=$1 AND expires>now() RETURNING role",
+        [id],
+      );
+      if (!revoked.rowCount)
+        throw new Problem("Invitation is no longer active. Refresh Team.", 409);
+      await c.query("INSERT INTO events(actor,action) VALUES ($1,$2)", [
+        me.id,
+        "revoked " + revoked.rows[0].role + " invitation #" + id,
+      ]);
+      return json({ message: "Invitation revoked." });
+    }
     if (action === "invite") {
       if (me.role !== "Admin")
         throw new Problem("Only admins can invite members.", 403);
       const role = assignable.parse(input.role);
       const code = random();
-      await c.query(
-        "INSERT INTO invites(token,role,issuer) VALUES ($1,$2,$3)",
+      const issued = await c.query(
+        "INSERT INTO invites(token,role,issuer) VALUES ($1,$2,$3) RETURNING invite_id",
         [digest(code), role, me.id],
       );
       await c.query("INSERT INTO events(actor,action) VALUES ($1,$2)", [
         me.id,
         "created an invitation for a " + role,
       ]);
-      return json({ code });
+      return json({ code, inviteId: issued.rows[0].invite_id });
     }
-    if (action === "password") {
+    if (action === "password" || action === "newRecovery") {
       const oldPassword = z
         .string()
         .min(1)
         .max(128)
         .parse(input.currentPassword);
-      const nextPassword = account.shape.password.parse(input.newPassword);
+      const bucket = "login:" + digest(me.name);
+      const wait = await checkLimit(c, bucket);
+      if (wait) return wait;
       const stored = (
         await c.query("SELECT secret FROM members WHERE id=$1", [me.id])
       ).rows[0];
       if (!(await matches(oldPassword, stored.secret)))
-        throw new Problem("Current password is incorrect.", 403);
+        return failure(c, bucket, "Current password is incorrect.", 403);
+      await clearLimit(c, bucket);
+      if (action === "newRecovery") {
+        const recoveryCode = random();
+        await c.query("UPDATE members SET recovery_hash=$1 WHERE id=$2", [
+          digest(recoveryCode),
+          me.id,
+        ]);
+        await c.query(
+          "INSERT INTO events(actor,action) VALUES ($1,'generated a new recovery code')",
+          [me.id],
+        );
+        return json({ recoveryCode });
+      }
+      const nextPassword = account.shape.password.parse(input.newPassword);
       if (nextPassword === oldPassword)
         throw new Problem("Choose a different password.");
-      await c.query("UPDATE members SET secret=$1 WHERE id=$2", [
-        await hashPassword(nextPassword),
-        me.id,
-      ]);
+      await c.query(
+        "UPDATE members SET secret=$1,recovery_hash=NULL WHERE id=$2",
+        [await hashPassword(nextPassword), me.id],
+      );
       await c.query("DELETE FROM sessions WHERE member=$1", [me.id]);
       await c.query(
         "INSERT INTO events(actor,action) VALUES ($1,'changed their password and signed out everywhere')",

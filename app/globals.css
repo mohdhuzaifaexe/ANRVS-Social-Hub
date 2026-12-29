@@ -803,3 +803,25 @@ a {
   border-radius: 8px;
   margin-bottom: 12px;
 }
+
+.gate section.backup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: clamp(18px, 5vw, 38px);
+  max-width: 495px;
+  min-width: 0;
+}
+.backup-panel code {
+  font-size: 17px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.team-grid .invite-entry {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.team-grid details p + form {
+  margin-top: 12px;
+}

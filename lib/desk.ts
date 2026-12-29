@@ -62,6 +62,8 @@ export type Item = Draft & {
   permalink: string;
 };
 export type Desk = {
+  hasRecovery: boolean;
+  invites: { invite_id: number; role: string; expires: string }[];
   me: Member;
   members: (Member & {
     active: boolean;
@@ -110,7 +112,8 @@ export function changeStation(draft: Draft, station: string): Draft | null {
       draft.category === original.category &&
       !draft.source &&
       !draft.incoming
-    ) return idea(to, draft.platform);
+    )
+      return idea(to, draft.platform);
   }
   if (draft.body || draft.title || draft.source || draft.incoming) return null;
   return { ...draft, station };
