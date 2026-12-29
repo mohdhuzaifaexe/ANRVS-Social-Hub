@@ -722,3 +722,84 @@ a {
     padding: 8px;
   }
 }
+
+.team-stack {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}
+.team-grid h2,
+.team-grid summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.team-grid svg {
+  width: 19px;
+  height: 19px;
+}
+.team-grid .panel {
+  overflow-wrap: anywhere;
+}
+.team-grid .entry {
+  border: 0;
+  padding: 0;
+  align-items: center;
+}
+.team-grid .title {
+  flex-wrap: wrap;
+}
+.team-grid summary {
+  color: var(--green);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  width: fit-content;
+  margin: 12px 0 0;
+}
+.team-grid summary::after {
+  content: "+";
+}
+.team-grid details[open] summary::after {
+  content: "−";
+}
+.team-grid details[open] summary {
+  margin-bottom: 12px;
+}
+.team-grid summary::-webkit-details-marker {
+  display: none;
+}
+.team-grid .warn {
+  color: #923e2c;
+}
+.team-grid .member-card {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.team-grid .member-card:last-child {
+  padding-bottom: 0;
+  border: 0;
+}
+.team-grid .role-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.team-grid p {
+  font-size: 14px;
+}
+.team-grid p + button,
+.team-grid .role-guide p + p {
+  margin-top: 12px;
+}
+.team-grid button:disabled {
+  cursor: default;
+}
+.notice {
+  color: #095143;
+  background: #def3e9;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+}

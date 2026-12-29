@@ -60,6 +60,7 @@ const draft = z.object({
   source: z.union([z.literal(""), url]),
 });
 const integer = z.number().int().positive();
+const assignable = z.enum(["Reviewer", "Creator", "Viewer"]);
 const account = z.object({
   name: z
     .string()
@@ -69,13 +70,28 @@ const account = z.object({
   password: z.string().min(12).max(128),
 });
 async function current(req: NextRequest, c: PoolClient): Promise<Member> {
+  const token = digest(req.cookies.get("hub_session")?.value || "");
+  // Serialize writes for the same account, including suspension and password changes.
+  const lock = req.method === "POST" ? " FOR UPDATE OF m" : "";
   const me = (
     await c.query(
-      "SELECT m.id,m.name,m.role FROM members m JOIN sessions s ON m.id=s.member WHERE token=$1 AND expires>now()",
-      [digest(req.cookies.get("hub_session")?.value || "")],
+      "SELECT m.id,m.name,m.role FROM members m JOIN sessions s ON m.id=s.member WHERE m.active AND s.token=$1 AND s.expires>now()" +
+        lock,
+      [token],
     )
   ).rows[0];
-  if (!me) throw new Problem("Please sign in.", 401);
+  // The session may have been revoked while acquiring the member lock.
+  if (
+    !me ||
+    (lock &&
+      !(
+        await c.query(
+          "SELECT 1 FROM sessions WHERE token=$1 AND member=$2 AND expires>now()",
+          [token, me.id],
+        )
+      ).rowCount)
+  )
+    throw new Problem("Please sign in again.", 401);
   return me;
 }
 async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
@@ -119,7 +135,14 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     const me = await current(req, c);
     const members = (
-      await c.query("SELECT id,name,role FROM members ORDER BY id")
+      await c.query(
+        `SELECT id,name,role,active,access_version,
+          CASE WHEN $1 OR id=$2 THEN last_login END AS last_login,
+          CASE WHEN $1 OR id=$2 THEN (SELECT count(*)::int FROM sessions s
+            WHERE s.member=m.id AND s.expires>now()) END AS session_count
+          FROM members m ORDER BY active DESC, id`,
+        [me.role === "Admin", me.id],
+      )
     ).rows;
     const items = (
       await c.query(
@@ -172,12 +195,16 @@ export async function POST(req: NextRequest) {
         );
       } else {
         const member = (
-          await c.query("SELECT id,secret FROM members WHERE name=$1", [name])
+          await c.query(
+            "SELECT id,secret FROM members WHERE name=$1 AND active FOR UPDATE",
+            [name],
+          )
         ).rows[0];
         if (!member || !(await matches(password, member.secret)))
           throw new Problem("Check your username and password.", 401);
         id = member.id;
       }
+      await c.query("UPDATE members SET last_login=now() WHERE id=$1", [id]);
       const token = random();
       await c.query("DELETE FROM sessions WHERE expires<=now()");
       await c.query("INSERT INTO sessions(token,member) VALUES ($1,$2)", [
@@ -206,7 +233,7 @@ export async function POST(req: NextRequest) {
     if (action === "invite") {
       if (me.role !== "Admin")
         throw new Problem("Only admins can invite members.", 403);
-      const role = z.enum(["Reviewer", "Creator", "Viewer"]).parse(input.role);
+      const role = assignable.parse(input.role);
       const code = random();
       await c.query(
         "INSERT INTO invites(token,role,issuer) VALUES ($1,$2,$3)",
@@ -217,6 +244,85 @@ export async function POST(req: NextRequest) {
         "created an invitation for a " + role,
       ]);
       return json({ code });
+    }
+    if (action === "password") {
+      const oldPassword = z
+        .string()
+        .min(1)
+        .max(128)
+        .parse(input.currentPassword);
+      const nextPassword = account.shape.password.parse(input.newPassword);
+      const stored = (
+        await c.query("SELECT secret FROM members WHERE id=$1", [me.id])
+      ).rows[0];
+      if (!(await matches(oldPassword, stored.secret)))
+        throw new Problem("Current password is incorrect.", 403);
+      if (nextPassword === oldPassword)
+        throw new Problem("Choose a different password.");
+      await c.query("UPDATE members SET secret=$1 WHERE id=$2", [
+        await hashPassword(nextPassword),
+        me.id,
+      ]);
+      await c.query("DELETE FROM sessions WHERE member=$1", [me.id]);
+      await c.query(
+        "INSERT INTO events(actor,action) VALUES ($1,'changed their password and signed out everywhere')",
+        [me.id],
+      );
+      const res = json({ signedOut: true, passwordChanged: true });
+      res.cookies.delete("hub_session");
+      return res;
+    }
+    if (action === "signOutOthers") {
+      await c.query("DELETE FROM sessions WHERE member=$1 AND token<>$2", [
+        me.id,
+        digest(req.cookies.get("hub_session")!.value),
+      ]);
+      await c.query(
+        "INSERT INTO events(actor,action) VALUES ($1,'signed out other sessions')",
+        [me.id],
+      );
+      return json({ message: "Other sessions signed out." });
+    }
+    if (action === "memberAccess") {
+      if (me.role !== "Admin")
+        throw new Problem("Only admins can manage access.", 403);
+      const memberId = integer.parse(input.memberId);
+      const version = integer.parse(input.version);
+      const operation = z
+        .enum(["role", "suspend", "reactivate", "signOut"])
+        .parse(input.operation);
+      const target = (
+        await c.query(
+          "SELECT name,role,active,access_version FROM members WHERE id=$1 AND role<>'Admin' FOR UPDATE",
+          [memberId],
+        )
+      ).rows[0];
+      if (!target || memberId === me.id)
+        throw new Problem("This account cannot be managed here.", 403);
+      if (target.access_version !== version)
+        throw new Problem("Access has changed. Refresh the team list.", 409);
+      if (target.active === (operation === "reactivate"))
+        throw new Problem("Refresh and check the account status.", 409);
+      const role =
+        operation === "role" ? assignable.parse(input.role) : target.role;
+      if (operation === "role" && role === target.role)
+        throw new Problem("Choose a different role.");
+      await c.query(
+        "UPDATE members SET role=$1, active=$2, access_version=access_version+1 WHERE id=$3",
+        [role, operation !== "suspend", memberId],
+      );
+      await c.query("DELETE FROM sessions WHERE member=$1", [memberId]);
+      const label = {
+        role: "changed " + target.name + " from " + target.role + " to " + role,
+        suspend: "suspended " + target.name,
+        reactivate: "reactivated " + target.name,
+        signOut: "signed out " + target.name + " on all devices",
+      }[operation];
+      await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [
+        me.id,
+        label,
+      ]);
+      return json({ message: "Access updated for " + target.name + "." });
     }
     if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
     async function record(id: number, label: string) {

@@ -53,6 +53,15 @@ npm run dev
 
 Setup creates tables and prints a random admin password on the first run. Save it privately. A repeat run leaves the existing password unchanged. Visit [the local workspace](http://127.0.0.1:3000) and sign in as **admin**. On later starts run only npm run dev. Use the same address throughout your session. No Python, Redis, AI subscription or social credentials are required.
 
+## Team access update • ANRVS-004A
+
+After applying the patch, stop the running Next.js app with Ctrl+C and relaunch START.cmd in the project directory. The launcher runs the additive schema update before starting Next.js. With the alternative DATABASE_URL setup, run npm run setup against the same database before restarting. Existing members start active. A last sign-in time appears from the next successful login.
+
+- In Team, open Manage access for a non-admin to change a role, sign out all their sessions, suspend them or reactivate them. Role changes require a fresh login. Suspension keeps posts, replies and activity. The admin account cannot be suspended or demoted here.
+- Under Your account, sign out other sessions or change your own password. Changing a password requires the current password and signs out all sessions. Keep the new one privately. Password recovery is still pending.
+- Counts represent unexpired sessions, including sessions from recently closed tabs. They do not indicate who is online. A revoked browser may continue displaying its current page until refresh, but the next server request requires sign-in.
+- All members can see the shared activity feed. The admin and the individual member can see that member’s session count and last login time.
+
 ## Try a two-person review
 
 1. As admin open **Team**, choose **Reviewer** and click **Create code**. Copy it before navigating away. The code expires after 24 hours or first use. No email is sent.
@@ -84,4 +93,4 @@ If setup reports a connection error, check the PostgreSQL service, local port an
 
 ## Scope
 
-This is a development pilot. Keep it on loopback. Public deployment needs rate limiting, HTTPS, access revocation and password recovery, backups, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and there is no permanent media store. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, scheduling, live analytics or connected AI.
+This is a development pilot. Keep it on loopback. Public deployment needs rate limiting, HTTPS, invitation revocation and password recovery, backups, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and there is no permanent media store. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, scheduling, live analytics or connected AI.

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { Team } from "./team";
 import {
   TrainFront,
   LayoutDashboard,
@@ -89,7 +90,7 @@ const brand = (
 function tag(s: string) {
   return <span className={"tag t" + states.indexOf(s)}>{s}</span>;
 }
-async function request(data?: object) {
+async function request(data?: Record<string, unknown>) {
   const res = await fetch(
     "/api/hub",
     data
@@ -101,7 +102,8 @@ async function request(data?: object) {
       : { cache: "no-store" },
   );
   const value = await res.json();
-  if (!data && res.status === 401) return null;
+  if (res.status === 401 && data?.action !== "login" && data?.action !== "join")
+    return data ? { signedOut: true } : null;
   if (!res.ok) throw Error(value.error || "Request failed");
   return value;
 }
@@ -109,6 +111,7 @@ export default function Home() {
   const [desk, setDesk] = useState<Desk | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState(""),
     [join, setJoin] = useState(false),
     [page, setPage] = useState(0),
@@ -129,6 +132,7 @@ export default function Home() {
   }
   function go(i: number, f = "") {
     close();
+    setNotice("");
     setPage(i);
     setFilter(f);
     setStation("");
@@ -139,6 +143,7 @@ export default function Home() {
   }
   async function load() {
     const d = await request();
+    if (!d) go(0);
     setDesk(d);
     return d as Desk | null;
   }
@@ -150,17 +155,25 @@ export default function Home() {
   async function act(data?: Record<string, unknown>) {
     if (busy) return;
     setBusy(true);
+    setNotice("");
     setError("");
     try {
       const result = data ? await request(data) : null;
-      if (data?.action === "logout") {
+      if (data?.action === "logout" || result?.signedOut) {
         setDesk(null);
         setJoin(false);
         go(0);
+        if (result?.signedOut)
+          setNotice(
+            result?.passwordChanged
+              ? "Password changed. Sign in with your new password."
+              : "Session ended. Please sign in again.",
+          );
         return;
       }
       const d = await load();
       close();
+      if (result?.message) setNotice(result.message);
       if (result?.code) setCode(result.code);
       if (result?.id && d)
         setItem(d.items.find((i) => i.id === result.id) || null);
@@ -179,7 +192,13 @@ export default function Home() {
       setError("Select and copy the text manually.");
     }
   }
-  const alert = error && <p role="alert">{error}</p>;
+  const alert = error ? (
+    <p role="alert">{error}</p>
+  ) : notice ? (
+    <p className="notice" role="status">
+      {notice}
+    </p>
+  ) : null;
   if (loading) return <main className="loading">Opening Social Hub…</main>;
   if (!desk)
     return (
@@ -252,7 +271,7 @@ export default function Home() {
         </section>
       </main>
     );
-  const { me, items, members, events } = desk;
+  const { me, items, events } = desk;
   const write = me.role !== "Viewer",
     review = ["Reviewer", "Admin"].includes(me.role);
   const next =
@@ -369,7 +388,7 @@ export default function Home() {
           >
             <RefreshCw />
           </button>
-          {write && (
+          {write && page !== 4 && (
             <button
               className="primary"
               onClick={() => setDraft(blank(page === 2))}
@@ -532,55 +551,14 @@ export default function Home() {
             )}
           </div>
         ) : page === 4 ? (
-          <div className="grid">
-            <section className="panel">
-              <h2>Members · {members.length}</h2>
-              {members.map((m) => (
-                <div className="entry" key={m.id}>
-                  <span className="avatar">{m.name[0].toUpperCase()}</span>
-                  <div>
-                    <b>{m.name}</b>
-                    {me.id === m.id ? " (you)" : ""}
-                    <small>{m.role}</small>
-                  </div>
-                </div>
-              ))}
-            </section>
-            {me.role === "Admin" && (
-              <form
-                className="panel"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  act({
-                    action: "invite",
-                    role: new FormData(e.currentTarget).get("role"),
-                  });
-                }}
-              >
-                <h2>Invite a member</h2>
-                <p>Share the code privately. It works once within 24 hours.</p>
-                <label>
-                  Role
-                  <select name="role">
-                    {["Reviewer", "Creator", "Viewer"].map((r) => (
-                      <option key={r}>{r}</option>
-                    ))}
-                  </select>
-                </label>
-                <button className="primary" disabled={busy}>
-                  Create code
-                </button>
-                {code && (
-                  <>
-                    <code>{code}</code>
-                    <button type="button" onClick={() => copy(code)}>
-                      {copied ? "Copied" : "Copy code"}
-                    </button>
-                  </>
-                )}
-              </form>
-            )}
-          </div>
+          <Team
+            desk={desk}
+            busy={busy}
+            act={act}
+            code={code}
+            copy={copy}
+            copied={copied}
+          />
         ) : (
           <section className="panel">
             <h2>Latest 50 actions</h2>
@@ -641,7 +619,8 @@ export default function Home() {
                               station +
                               "? Check the wording and source before saving.",
                           )
-                        ) patch({ station });
+                        )
+                          patch({ station });
                       }}
                     >
                       {stations.map((s) => (

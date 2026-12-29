@@ -101,6 +101,108 @@ test(
       assert.deepEqual(result.map((r) => r.status).sort(), [200, 409]);
       await call(admin, action("edit", 7, { draft }), 409);
     });
+    const account = {
+      name: "test" + random().slice(0, 12),
+      password: random(),
+    };
+    const { code } = await call(admin, { action: "invite", role: "Creator" });
+    let client = (await call("", { action: "join", code, ...account })).cookie;
+    const login = async () =>
+      (await call("", { action: "login", ...account })).cookie;
+    const memberId = (await call(client)).me.id;
+    const change = (operation, version, role) => ({
+      action: "memberAccess",
+      operation,
+      version,
+      role,
+      memberId,
+    });
+    await t.test(
+      "access controls protect the admin and hide session metadata",
+      async () => {
+        const overview = await call(viewer);
+        const target = overview.members.find((m) => m.id === memberId);
+        assert.equal(target.session_count, null);
+        assert.equal(target.last_login, null);
+        assert.equal(target.secret, undefined);
+        await call(reviewer, change("suspend", 1), 403);
+        await call(
+          admin,
+          { ...change("suspend", 1), memberId: (await call(admin)).me.id },
+          403,
+        );
+        await call(admin, change("role", 1, "Admin"), 400);
+      },
+    );
+    await t.test(
+      "role changes revoke previous sessions and reject stale actions",
+      async () => {
+        const second = await login();
+        await call(admin, change("role", 1, "Viewer"));
+        await call(client, null, 401);
+        await call(second, null, 401);
+        await call(admin, change("suspend", 1), 409);
+        client = await login();
+        assert.equal((await call(client)).me.role, "Viewer");
+        await call(client, { action: "create", draft }, 403);
+      },
+    );
+    await t.test(
+      "suspension blocks login and reactivation requires a fresh login",
+      async () => {
+        await call(admin, change("suspend", 2));
+        await call(client, null, 401);
+        await call("", { action: "login", ...account }, 401);
+        await call(admin, change("reactivate", 3));
+        await call(client, null, 401);
+        client = await login();
+        await call(admin, change("signOut", 4));
+        await call(client, null, 401);
+        client = await login();
+      },
+    );
+    await t.test(
+      "sign out other sessions preserves the current one",
+      async () => {
+        const second = await login();
+        await call(client, { action: "signOutOthers" });
+        await call(second, null, 401);
+        const summary = (await call(client)).members.find(
+          (m) => m.id === memberId,
+        );
+        assert.equal(summary.session_count, 1);
+        assert.ok(summary.last_login);
+      },
+    );
+    await t.test(
+      "password changes require the old password and sign out every session",
+      async () => {
+        const second = await login();
+        const newPassword = random();
+        const body = {
+          action: "password",
+          currentPassword: account.password,
+          newPassword,
+        };
+        await call(client, { ...body, currentPassword: random() }, 403);
+        await call(client, { ...body, newPassword: account.password }, 400);
+        await call(client, { ...body, newPassword: "short" }, 400);
+        await call(client, body);
+        await call(client, null, 401);
+        await call(second, null, 401);
+        await call("", { action: "login", ...account }, 401);
+        account.password = newPassword;
+        client = await login();
+        const overview = await call(client);
+        assert.equal(overview.me.role, "Viewer");
+        assert.ok(
+          overview.events.some(
+            (e) => e.action === "suspended " + account.name.toLowerCase(),
+          ),
+        );
+        assert.ok(!JSON.stringify(overview).includes(newPassword));
+      },
+    );
     await t.test("platform link, activity and logout", async () => {
       await call(
         admin,

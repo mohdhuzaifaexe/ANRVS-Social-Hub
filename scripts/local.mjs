@@ -39,6 +39,7 @@ const files = [
   "app/api/hub/route.ts",
   "app/layout.tsx",
   "app/page.tsx",
+  "app/team.tsx",
   "app/globals.css",
   "lib/desk.ts",
   "lib/password.mjs",

@@ -63,7 +63,12 @@ export type Item = Draft & {
 };
 export type Desk = {
   me: Member;
-  members: Member[];
+  members: (Member & {
+    active: boolean;
+    access_version: number;
+    last_login: string | null;
+    session_count: number | null;
+  })[];
   items: Item[];
   events: {
     id: number;

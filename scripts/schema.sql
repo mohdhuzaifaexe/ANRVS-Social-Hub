@@ -25,3 +25,9 @@ CREATE TABLE IF NOT EXISTS events (
  item int REFERENCES items, action text NOT NULL, happened timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS items_updated ON items(updated DESC);
+
+-- ANRVS-004A. Safe to run again on existing and new installations.
+ALTER TABLE members ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS access_version integer NOT NULL DEFAULT 1;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS last_login timestamptz;
+CREATE INDEX IF NOT EXISTS sessions_by_member ON sessions(member, expires);

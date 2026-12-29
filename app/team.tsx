@@ -1,0 +1,295 @@
+"use client";
+
+import { useState } from "react";
+import type { Desk } from "../lib/desk";
+import { KeyRound, ShieldCheck, Users } from "lucide-react";
+
+type Props = {
+  desk: Desk;
+  busy: boolean;
+  act: (data: Record<string, unknown>) => Promise<void>;
+  code: string;
+  copy: (text: string) => Promise<void>;
+  copied: boolean;
+};
+const roles = ["Reviewer", "Creator", "Viewer"];
+const date = (iso: string) =>
+  new Date(iso).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }) + " IST";
+
+export function Team({ desk, busy, act, code, copy, copied }: Props) {
+  const { me, members } = desk;
+  const self = members.find((m) => m.id === me.id);
+  const [passwordError, setPasswordError] = useState("");
+  const [query, setQuery] = useState("");
+  const visible = members.filter((m) =>
+    m.name.includes(query.trim().toLowerCase()),
+  );
+  const active = members.filter((m) => m.active).length;
+  return (
+    <div className="grid team-grid">
+      <div className="team-stack">
+        <section className="panel">
+          <div className="title">
+            <h2>
+              <Users /> Members
+            </h2>
+            <small>
+              {active} active · {members.length - active} suspended
+            </small>
+          </div>
+          <input
+            type="search"
+            placeholder="Find a member"
+            aria-label="Find a member"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {!visible.length && <p>No matching members.</p>}
+          {visible.map((m) => {
+            const manage = (operation: string, role?: string) => {
+              const prompt =
+                operation === "role"
+                  ? "Change " + m.name + " to " + role + " and sign them out?"
+                  : operation === "suspend"
+                    ? "Suspend " +
+                      m.name +
+                      " and end all their sessions? Their posts will remain."
+                    : operation === "reactivate"
+                      ? "Restore access for " + m.name + " as " + m.role + "?"
+                      : "Sign " + m.name + " out of every session?";
+              if (window.confirm(prompt))
+                void act({
+                  action: "memberAccess",
+                  memberId: m.id,
+                  version: m.access_version,
+                  operation,
+                  role,
+                });
+            };
+            return (
+              <article
+                className="member-card"
+                key={m.id + "-" + m.access_version}
+                aria-label={m.name}
+              >
+                <div className="entry">
+                  <span className="avatar">{m.name[0].toUpperCase()}</span>
+                  <div className="subject">
+                    <b>{m.name}</b>
+                    {me.id === m.id ? " (you)" : ""}
+                    <small>{m.role}</small>
+                    {m.session_count !== null && (
+                      <small>
+                        {m.session_count} active sessions
+                        {m.last_login
+                          ? " · Last sign-in " + date(m.last_login)
+                          : ""}
+                      </small>
+                    )}
+                  </div>
+                  <span className={m.active ? "tag t3" : "tag t2"}>
+                    {m.active ? "Active" : "Suspended"}
+                  </span>
+                </div>
+                {me.role === "Admin" &&
+                  m.id !== me.id &&
+                  m.role !== "Admin" && (
+                    <details>
+                      <summary>Manage access</summary>
+                      {m.active ? (
+                        <>
+                          <form
+                            className="role-form"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              manage(
+                                "role",
+                                String(
+                                  new FormData(e.currentTarget).get("role"),
+                                ),
+                              );
+                            }}
+                          >
+                            <select
+                              aria-label={"Role for " + m.name}
+                              name="role"
+                              defaultValue={m.role}
+                            >
+                              {roles.map((r) => (
+                                <option key={r}>{r}</option>
+                              ))}
+                            </select>
+                            <button disabled={busy}>Save role</button>
+                          </form>
+                          <div className="row">
+                            <button
+                              disabled={busy || !m.session_count}
+                              onClick={() => manage("signOut")}
+                            >
+                              Sign out everywhere
+                            </button>
+                            <button
+                              className="warn"
+                              disabled={busy}
+                              onClick={() => manage("suspend")}
+                            >
+                              Suspend
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <button
+                          disabled={busy}
+                          onClick={() => manage("reactivate")}
+                        >
+                          Reactivate
+                        </button>
+                      )}
+                    </details>
+                  )}
+              </article>
+            );
+          })}
+        </section>
+        <section className="panel">
+          <h2>
+            <ShieldCheck /> Your account
+          </h2>
+          <p>
+            {me.name} · {me.role} · {self?.session_count ?? 0} active sessions
+          </p>
+          <button
+            disabled={busy || (self?.session_count ?? 0) < 2}
+            onClick={() => {
+              if (confirm("Keep this session and sign out all others?"))
+                void act({ action: "signOutOthers" });
+            }}
+          >
+            Sign out other sessions
+          </button>
+          <details>
+            <summary>
+              <KeyRound /> Change password
+            </summary>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                if (data.get("newPassword") !== data.get("confirm")) {
+                  setPasswordError("The new passwords do not match.");
+                  return;
+                }
+                setPasswordError("");
+                void act({
+                  action: "password",
+                  currentPassword: data.get("currentPassword"),
+                  newPassword: data.get("newPassword"),
+                });
+              }}
+            >
+              <label>
+                Current password
+                <input
+                  name="currentPassword"
+                  type="password"
+                  required
+                  maxLength={128}
+                  autoComplete="current-password"
+                />
+              </label>
+              <label>
+                New password
+                <input
+                  name="newPassword"
+                  type="password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  placeholder="12–128 characters"
+                />
+              </label>
+              <label>
+                Confirm new password
+                <input
+                  name="confirm"
+                  type="password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  autoComplete="new-password"
+                />
+              </label>
+              {passwordError && <p role="alert">{passwordError}</p>}
+              <p>
+                Changing your password signs you out on every device, including
+                this one.
+              </p>
+              <button className="primary" disabled={busy}>
+                Change password and sign out
+              </button>
+            </form>
+          </details>
+        </section>
+      </div>
+      <div className="team-stack">
+        {me.role === "Admin" && (
+          <form
+            className="panel"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act({
+                action: "invite",
+                role: new FormData(e.currentTarget).get("role"),
+              });
+            }}
+          >
+            <h2>Invite a member</h2>
+            <p>Share the code privately. It works once within 24 hours.</p>
+            <label>
+              Role
+              <select name="role">
+                {roles.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+            <button className="primary" disabled={busy}>
+              Create code
+            </button>
+            {code && (
+              <>
+                <code>{code}</code>
+                <button type="button" onClick={() => copy(code)}>
+                  {copied ? "Copied" : "Copy code"}
+                </button>
+              </>
+            )}
+          </form>
+        )}
+        <section className="panel role-guide">
+          <h2>Team permissions</h2>
+          <p>
+            <b>Admin</b> manages access, invites and reviews.
+          </p>
+          <p>
+            <b>Reviewer</b> writes and reviews other members’ drafts.
+          </p>
+          <p>
+            <b>Creator</b> writes and submits drafts.
+          </p>
+          <p>
+            <b>Viewer</b> reads the shared workspace.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}
