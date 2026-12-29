@@ -92,9 +92,28 @@ export function idea(index: number, platform: string): Draft {
     source: "",
   };
 }
+// Only replace unmodified station templates. Ask before relabelling custom text.
+export function changeStation(draft: Draft, station: string): Draft | null {
+  const from = stations.findIndex((name) => name === draft.station);
+  const to = stations.findIndex((name) => name === station);
+  if (draft.station === station) return draft;
+  if (draft.kind === "Post" && from >= 0 && to >= 0) {
+    const original = idea(from, draft.platform);
+    if (
+      draft.title === original.title &&
+      draft.body === original.body &&
+      draft.category === original.category &&
+      !draft.source &&
+      !draft.incoming
+    ) return idea(to, draft.platform);
+  }
+  if (draft.body || draft.title || draft.source || draft.incoming) return null;
+  return { ...draft, station };
+}
+
 export function suggest(comment: string) {
   if (
-    /कब|तारीख|मंजूर|शुरू|तिथि|कबसे|when|approved|kab|date|start|survey|सर्वे|घोषणा/i.test(
+    /(?:^|[^\p{L}\p{M}\p{N}])(?:कब(?:से|तक)?|kab|when|approved|date|start|survey)(?![\p{L}\p{M}\p{N}])|तारीख|मंजूर|शुरू|तिथि|सर्वे|घोषणा/iu.test(
       comment,
     )
   )

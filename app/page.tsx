@@ -33,6 +33,7 @@ import {
   platforms,
   categories,
   idea,
+  changeStation,
   suggest,
   type Desk,
   type Item,
@@ -630,7 +631,18 @@ export default function Home() {
                     Station
                     <select
                       value={draft.station}
-                      onChange={(e) => patch({ station: e.target.value })}
+                      onChange={(e) => {
+                        const station = e.target.value;
+                        const nextDraft = changeStation(draft, station);
+                        if (nextDraft) setDraft(nextDraft);
+                        else if (
+                          confirm(
+                            "Keep your text and change the station to " +
+                              station +
+                              "? Check the wording and source before saving.",
+                          )
+                        ) patch({ station });
+                      }}
                     >
                       {stations.map((s) => (
                         <option key={s}>{s}</option>
