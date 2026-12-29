@@ -115,3 +115,15 @@ The update is frontend only. Restart START.cmd after patching. Existing posts, a
 - New post and Draft reply show a live text preview. Switching platforms only rewrites the original unedited post template. The counter reports Unicode code points, not a publishing limit. The social previews are illustrative. No posts or messages are sent. On narrow screens the preview sits below the form.
 - Light or dark mode and desktop sidebar preferences use local browser storage. On a phone use the menu and the plus button.
 - The admin can select a PNG, JPEG or WebP file up to 500 KB under Team → Samiti logo. This is local to the browser, including the sign-in screen. Remove restores the train icon. The image is never uploaded. Use only the public Samiti logo, especially on shared computers.
+
+## ANRVS-006 • Stations
+
+Stop the app, apply the patch to the ANRVS-005 checkout, then start it with `.\START.cmd`. The existing setup creates the directory and station log in PostgreSQL. If using an external development database, run `npm run setup` before starting Next.js. As with any migration, back up important data first.
+
+- **Directory** lists the six existing stations. Admins can add stations and edit their English and Hindi names and codes. Search by either name or code. The original name in `items.station` is a permanent key for existing stations. New ones use generated keys. Renaming does not rewrite saved drafts, reassign posts or reset approval status. Check old captions manually before sharing.
+- **Station records** tracks issues, demands and projects. Creators can add records and update their own. Reviewers and admins can edit any record. Viewers can read them. Each update preserves earlier versions. If two people submit the same revision, refresh and review the saved version before retrying.
+- **Sources** filters current records with an RTI reply or official notice. Choose a date and add a document number or public HTTPS URL. A project beyond Proposed needs a source. The team must verify what the document actually confirms. Keep proposals distinct from approvals. The app stores references, with no file upload or automatic verification. Everyone on the team can read earlier notes and sources, so omit personal details.
+- **Use idea** starts a station-specific draft. **Draft post** starts a question from a record title. A public link is carried into the source field. Review the title and caption before submitting. Team notes, document numbers and status are excluded from the generated text. The usual approval and manual sharing workflow still applies.
+- **Posts & replies** opens existing work for the selected station. Use Refresh to pick up changes from colleagues. The pilot loads all records and revisions on each refresh.
+
+Initial codes are editable directory data. Reference material includes the [Indian Railways station list](https://indianrailways.gov.in/Railway_station_zone-category_wise_list.pdf) and [Northern Railway distance tables](https://www.yumpu.com/id/document/view/37565713/northern-railway-indian-railways). A directory entry does not establish that passenger services operate there.

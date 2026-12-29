@@ -57,6 +57,143 @@ test(
       platform: "Facebook",
       source: "",
     };
+    const sample = {
+      action: "addStation",
+      name: "Test " + random().slice(0, 10),
+      hindi: "परीक्षण",
+      code:
+        "Q" +
+        random()
+          .replace(/[^a-zA-Z0-9]/g, "")
+          .slice(0, 7),
+    };
+    let station;
+    await t.test(
+      "admin-only directory, uniqueness, station identity and stale edits",
+      async () => {
+        for (const cookie of [reviewer, creator, viewer])
+          await call(cookie, sample, 403);
+        await call(admin, { ...sample, code: "!" }, 400);
+        await call(admin, { ...sample, code: "td" }, 409);
+        await call(admin, { ...sample, name: "  tAnda  " }, 409);
+        station = (await call(admin, sample)).stationKey;
+        const overview = await call(viewer);
+        const row = overview.directory.find((s) => s.station === station);
+        assert.equal(row.code, sample.code.toUpperCase());
+        assert.equal(row.revision, 1);
+        await call(
+          creator,
+          { action: "create", draft: { ...draft, station: "bogus" } },
+          400,
+        );
+        const post = await call(creator, {
+          action: "create",
+          draft: { ...draft, station, kind: "Post" },
+        });
+        const reply = await call(creator, {
+          action: "create",
+          draft: { ...draft, station },
+        });
+        const rename = {
+          ...row,
+          action: "editStation",
+          name: sample.name + " Road",
+        };
+        await call(reviewer, rename, 403);
+        await call(admin, rename);
+        await call(admin, rename, 409);
+        const after = await call(creator);
+        assert.equal(
+          after.directory.find((s) => s.station === station).name,
+          rename.name,
+        );
+        for (const item of [post, reply]) {
+          const linked = after.items.find((i) => i.id === item.id);
+          assert.equal(linked.station, station);
+          assert.equal(linked.body, draft.body);
+        }
+      },
+    );
+    await t.test(
+      "project evidence, record permissions and preserved version history",
+      async () => {
+        const data = {
+          action: "addTopic",
+          station,
+          kind: "Project",
+          title: "पेयजल",
+          notes: "Internal",
+          status: "Proposed",
+          evidence: "None",
+          source: "",
+          document_date: null,
+          reference: "",
+        };
+        await call(viewer, data, 403);
+        await call(creator, { ...data, status: "Sanctioned" }, 400);
+        await call(creator, { ...data, status: "Resolved" }, 400);
+        await call(creator, { ...data, station: "missing" }, 400);
+        const { topic } = await call(creator, data);
+        const edit = {
+          ...data,
+          topic,
+          action: "editTopic",
+          revision: 1,
+          status: "In progress",
+          evidence: "RTI reply",
+          document_date: "2026-01-02",
+          reference: "AB/12",
+        };
+        await call(creator, { ...edit, reference: "" }, 400);
+        await call(creator, { ...edit, document_date: "2026-02-30" }, 400);
+        await call(creator, { ...edit, source: "javascript:bad" }, 400);
+        await call(creator, { ...edit, station: "Tanda" }, 409);
+        await call(viewer, edit, 403);
+        await call(reviewer, edit);
+        await call(creator, edit, 409);
+        const next = {
+          ...edit,
+          revision: 2,
+          evidence: "Official notice",
+          source: "https://example.org/status",
+          status: "Completed",
+        };
+        const result = await Promise.all(
+          [admin, creator].map((cookie) =>
+            fetch(base + "/api/hub", {
+              method: "POST",
+              headers: { origin: base, "content-type": "application/json", cookie },
+              body: JSON.stringify(next),
+            }),
+          ),
+        );
+        assert.deepEqual(result.map((r) => r.status).sort(), [200, 409]);
+        const versions = (await call(viewer)).log
+          .filter((e) => e.topic === topic)
+          .sort((a, b) => b.revision - a.revision);
+        assert.equal(versions.length, 3);
+        assert.equal(versions[1].document_date, edit.document_date);
+        assert.equal(versions[1].reference, "AB/12");
+        assert.equal(versions[0].source, next.source);
+        assert.equal(versions[2].status, "Proposed");
+        for (const [kind, status] of [
+          ["Issue", "Reported"],
+          ["Demand", "Submitted"],
+        ]) {
+          const entry = await call(admin, { ...data, kind, status });
+          const change = {
+            ...data,
+            kind,
+            status,
+            action: "editTopic",
+            topic: entry.topic,
+            revision: 1,
+          };
+          await call(creator, change, 403);
+          await call(reviewer, { ...change, notes: "Reviewed" });
+        }
+      },
+    );
     const { id } = await call(admin, { action: "create", draft });
     const action = (action, revision, extra = {}) => ({
       action,

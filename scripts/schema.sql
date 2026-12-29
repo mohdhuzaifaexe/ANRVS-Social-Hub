@@ -42,3 +42,44 @@ CREATE TABLE IF NOT EXISTS auth_limits (
  until_time timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS auth_limits_expiry ON auth_limits(until_time);
+
+-- ANRVS-006. Preserve the original items.station values as permanent keys.
+CREATE TABLE IF NOT EXISTS stations (
+ station text PRIMARY KEY, position integer GENERATED ALWAYS AS IDENTITY,
+ name text NOT NULL, hindi text NOT NULL, code text NOT NULL UNIQUE,
+ revision integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS station_name_unique ON stations(lower(name));
+INSERT INTO stations(station, name, hindi, code)
+SELECT seed.station, seed.name, seed.hindi, seed.code FROM (VALUES
+ (1,'Tanda','Tanda','टांडा','TD'),
+ (2,'Akbarpur Junction','Akbarpur Junction','अकबरपुर जंक्शन','ABP'),
+ (3,'Malipur','Malipur','मालीपुर','MLPR'),
+ (4,'Surapur','Surapur','सूरापुर','SU'),
+ (5,'Katehari','Katehari','कटेहरी','KTHE'),
+ (6,'Jafarganj','Jafarganj','जाफरगंज','JFG')
+) AS seed(ordinal, station, name, hindi, code)
+WHERE NOT EXISTS (SELECT 1 FROM stations s WHERE s.station=seed.station)
+ORDER BY seed.ordinal
+ON CONFLICT (station) DO NOTHING;
+
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='items'::regclass AND conname='items_station_fk') THEN
+   ALTER TABLE items ADD CONSTRAINT items_station_fk FOREIGN KEY(station) REFERENCES stations(station);
+ END IF;
+END $$;
+
+-- Each saved update keeps its own source and actor. The unique key prevents
+-- competing edits from both succeeding at the same revision.
+CREATE TABLE IF NOT EXISTS station_log (
+ topic text NOT NULL, revision integer NOT NULL CHECK(revision>0),
+ station text NOT NULL REFERENCES stations, author integer NOT NULL REFERENCES members,
+ actor integer NOT NULL REFERENCES members, updated timestamptz NOT NULL DEFAULT now(),
+ kind text NOT NULL CHECK(kind IN ('Issue','Demand','Project')),
+ title text NOT NULL, status text NOT NULL, notes text NOT NULL,
+ evidence text NOT NULL CHECK(evidence IN ('None','RTI reply','Official notice')),
+ reference text NOT NULL, source text NOT NULL, document_date date,
+ PRIMARY KEY(topic, revision)
+);
+CREATE INDEX IF NOT EXISTS station_log_by_station ON station_log(station, updated DESC);

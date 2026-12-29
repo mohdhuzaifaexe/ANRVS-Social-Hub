@@ -61,7 +61,39 @@ export type Item = Draft & {
   updated: string;
   permalink: string;
 };
+export type Station = {
+  station: string;
+  name: string;
+  hindi: string;
+  code: string;
+  revision: number;
+};
+export const stages = {
+  Issue: ["Reported", "Following up", "Resolved"],
+  Demand: ["Proposed", "Submitted", "Following up", "Closed"],
+  Project: ["Proposed", "Sanctioned", "In progress", "Completed"],
+} as const;
+export const kinds = ["Issue", "Demand", "Project"] as const;
+export const evidenceTypes = ["None", "RTI reply", "Official notice"] as const;
+export type Entry = {
+  topic: string;
+  revision: number;
+  station: string;
+  kind: keyof typeof stages;
+  title: string;
+  notes: string;
+  status: string;
+  author: number;
+  editor: string;
+  updated: string;
+  evidence: (typeof evidenceTypes)[number];
+  reference: string;
+  source: string;
+  document_date: string | null;
+};
 export type Desk = {
+  directory: Station[];
+  log: Entry[];
   hasRecovery: boolean;
   invites: { invite_id: number; role: string; expires: string }[];
   me: Member;
@@ -80,8 +112,36 @@ export type Desk = {
     happened: string;
   }[];
 };
-export function idea(index: number, platform: string): Draft {
-  const [title, text] = ideas[index];
+// Use the legacy key for fixed campaigns, never a row's position in the list.
+export function promptFor(entry: Station): string[] {
+  const i = stations.findIndex((name) => name === entry.station);
+  const original = [
+    "टांडा",
+    "अकबरपुर जंक्शन",
+    "मालीपुर",
+    "सूरापुर",
+    "कटेहरी",
+    "जाफरगंज",
+  ];
+  if (i < 0)
+    return [
+      entry.name + " passenger feedback",
+      entry.hindi +
+        " स्टेशन पर यात्रियों की सुविधा के लिए सबसे पहले क्या सुधार होना चाहिए? अपना अनुभव बताएं।",
+    ];
+  return [
+    i === 0 ? "Passenger service to " + entry.name : ideas[i][0],
+    ideas[i][1].replace(original[i], () => entry.hindi),
+  ];
+}
+export function idea(
+  index: number,
+  platform: string,
+  directory?: Station[],
+): Draft {
+  const row = directory?.[index];
+  const station = row?.station ?? stations[index];
+  const [title, text] = row ? promptFor(row) : ideas[index];
   const suffix =
     platform === "Instagram"
       ? "\n\n#AmbedkarNagar #Railway #ANRVS"
@@ -91,21 +151,26 @@ export function idea(index: number, platform: string): Draft {
   return {
     kind: "Post",
     title,
-    station: stations[index],
+    station,
     platform,
     body: text + suffix,
     incoming: "",
-    category: index === 0 ? "Demand" : "Question",
+    category: station === "Tanda" ? "Demand" : "Question",
     source: "",
   };
 }
 // Only replace unmodified station templates. Ask before relabelling custom text.
-export function changeStation(draft: Draft, station: string): Draft | null {
-  const from = stations.findIndex((name) => name === draft.station);
-  const to = stations.findIndex((name) => name === station);
+export function changeStation(
+  draft: Draft,
+  station: string,
+  directory?: Station[],
+): Draft | null {
+  const keys = directory?.map((s) => s.station) ?? stations;
+  const from = keys.findIndex((name) => name === draft.station);
+  const to = keys.findIndex((name) => name === station);
   if (draft.station === station) return draft;
   if (draft.kind === "Post" && from >= 0 && to >= 0) {
-    const original = idea(from, draft.platform);
+    const original = idea(from, draft.platform, directory);
     if (
       draft.title === original.title &&
       draft.body === original.body &&
@@ -113,10 +178,35 @@ export function changeStation(draft: Draft, station: string): Draft | null {
       !draft.source &&
       !draft.incoming
     )
-      return idea(to, draft.platform);
+      return idea(to, draft.platform, directory);
   }
   if (draft.body || draft.title || draft.source || draft.incoming) return null;
   return { ...draft, station };
+}
+
+export function topicDraft(row: Station, entry: Entry): Draft {
+  const question =
+    entry.kind === "Demand"
+      ? "इस मांग पर आपकी क्या राय है?"
+      : entry.kind === "Project"
+        ? "इस विषय पर रेलवे से आप क्या जानकारी चाहेंगे?"
+        : "इस विषय पर आपका हाल का अनुभव कैसा रहा?";
+  return {
+    kind: "Post",
+    station: row.station,
+    platform: "Facebook",
+    title: entry.title,
+    category: "Question",
+    incoming: "",
+    source: entry.source,
+    body:
+      row.hindi +
+      " • " +
+      entry.title +
+      "\n\n" +
+      question +
+      " कृपया निजी जानकारी साझा न करें।",
+  };
 }
 
 export function suggest(comment: string) {

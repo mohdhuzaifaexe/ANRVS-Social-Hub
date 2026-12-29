@@ -8,8 +8,10 @@ import {
   Loading,
   useAppearance,
 } from "./workspace";
+import { Stations } from "./stations";
 import { Team } from "./team";
 import {
+  TrainFront,
   PanelLeftClose,
   PanelLeftOpen,
   Sun,
@@ -42,8 +44,7 @@ import {
   Search,
 } from "lucide-react";
 import {
-  stations,
-  ideas,
+  promptFor,
   platforms,
   categories,
   idea,
@@ -61,6 +62,7 @@ const pages = [
   "Review queue",
   "Team",
   "Activity",
+  "Stations",
 ];
 const icons = [
   LayoutDashboard,
@@ -69,6 +71,7 @@ const icons = [
   ListChecks,
   Users,
   History,
+  TrainFront,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
 const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
@@ -207,7 +210,9 @@ export default function Home() {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
-  async function act(data?: Record<string, unknown>) {
+  async function act(
+    data?: Record<string, unknown>,
+  ): Promise<string | undefined> {
     if (busy) return;
     setBusy(true);
     setToast("");
@@ -245,6 +250,10 @@ export default function Home() {
       if (!d) return;
       if (result?.message) setNotice(result.message);
       const confirmations: Record<string, string> = {
+        addStation: "Station added",
+        editStation: "Station updated",
+        addTopic: "Record added",
+        editTopic: "Update saved",
         create: "Draft saved",
         edit: "Changes saved",
         submit: "Sent for review",
@@ -262,6 +271,7 @@ export default function Home() {
       } else if (!d?.invites.some((i) => i.invite_id === inviteId)) setCode("");
       if (result?.id && d)
         setItem(d.items.find((i) => i.id === result.id) || null);
+      return result?.stationKey;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Please retry.");
     } finally {
@@ -453,7 +463,15 @@ export default function Home() {
         </section>
       </main>
     );
-  const { me, items, events } = desk;
+  const { me, items, events, directory } = desk;
+  const stations = directory.map((s) => s.station);
+  const directoryByKey = new Map(directory.map((s) => [s.station, s]));
+  const label = (key: string) => directoryByKey.get(key)?.name ?? key;
+  const stationOptions = directory.map((s) => (
+    <option key={s.station} value={s.station}>
+      {s.name} · {s.code}
+    </option>
+  ));
   const write = me.role !== "Viewer",
     review = ["Reviewer", "Admin"].includes(me.role);
   const next =
@@ -476,7 +494,17 @@ export default function Home() {
       (!channel || i.platform === channel) &&
       (!author || String(i.author) === author) &&
       (!category || category === i.category) &&
-      [i.title, i.body, i.incoming, i.writer, i.platform, i.station, i.category]
+      [
+        i.title,
+        i.body,
+        i.incoming,
+        i.writer,
+        i.platform,
+        label(i.station),
+        directoryByKey.get(i.station)?.code,
+        directoryByKey.get(i.station)?.hindi,
+        i.category,
+      ]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -613,7 +641,7 @@ export default function Home() {
           >
             <RefreshCw />
           </button>
-          {write && page !== 4 && (
+          {write && page !== 4 && page !== 6 && (
             <button
               className="primary"
               aria-label={page === 2 ? "New reply" : "New post"}
@@ -631,13 +659,17 @@ export default function Home() {
               <div>
                 <small>
                   <Lightbulb /> POST IDEA &nbsp; / &nbsp;{" "}
-                  {stations[next].toUpperCase()}
+                  {directory[next].name.toUpperCase()}
                 </small>
-                <h2>{ideas[next][0]}</h2>
-                <p lang="hi">{ideas[next][1]}</p>
+                <h2>{promptFor(directory[next])[0]}</h2>
+                <p lang="hi">{promptFor(directory[next])[1]}</p>
                 <div className="row">
                   {write && (
-                    <button onClick={() => setDraft(idea(next, "Facebook"))}>
+                    <button
+                      onClick={() =>
+                        setDraft(idea(next, "Facebook", directory))
+                      }
+                    >
                       Use idea <ArrowUpRight />
                     </button>
                   )}
@@ -716,9 +748,7 @@ export default function Home() {
                   onChange={(e) => setStation(e.target.value)}
                 >
                   <option value="">All stations</option>
-                  {stations.map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
+                  {stationOptions}
                 </select>
                 {page !== 3 && (
                   <select
@@ -804,7 +834,7 @@ export default function Home() {
                   <span className="subject">
                     {t.title}
                     <small>
-                      {t.kind} · {t.station} · {t.writer}
+                      {t.kind} · {label(t.station)} · {t.writer}
                     </small>
                   </span>
                   {tag(t.state)}
@@ -848,13 +878,25 @@ export default function Home() {
               </section>
             )}
           </div>
+        ) : page === 6 ? (
+          <Stations
+            desk={desk}
+            busy={busy}
+            save={act}
+            error={error}
+            clearError={() => setError("")}
+            compose={setDraft}
+            select={setItem}
+          />
         ) : page === 4 ? (
           <>
             {" "}
             <Team
               desk={desk}
               busy={busy}
-              act={act}
+              act={async (data) => {
+                await act(data);
+              }}
               code={code}
               inviteId={inviteId}
               copy={copy}
@@ -915,21 +957,23 @@ export default function Home() {
                         value={draft.station}
                         onChange={(e) => {
                           const station = e.target.value;
-                          const nextDraft = changeStation(draft, station);
+                          const nextDraft = changeStation(
+                            draft,
+                            station,
+                            directory,
+                          );
                           if (nextDraft) setDraft(nextDraft);
                           else if (
                             confirm(
                               "Keep your text and change the station to " +
-                                station +
+                                label(station) +
                                 "? Check the wording and source before saving.",
                             )
                           )
                             patch({ station });
                         }}
                       >
-                        {stations.map((s) => (
-                          <option key={s}>{s}</option>
-                        ))}
+                        {stationOptions}
                       </select>
                     </label>
                     <label>
@@ -943,8 +987,12 @@ export default function Home() {
                             );
                           patch(
                             draft.kind === "Post" &&
-                              draft.body === idea(idx, draft.platform).body
-                              ? { body: idea(idx, p).body, platform: p }
+                              draft.body ===
+                                idea(idx, draft.platform, directory).body
+                              ? {
+                                  body: idea(idx, p, directory).body,
+                                  platform: p,
+                                }
                               : { platform: p },
                           );
                         }}
@@ -1043,7 +1091,7 @@ export default function Home() {
                   {tag(item.state)}
                   <h2>{item.title}</h2>
                   <p>
-                    {item.station} · {item.platform} · {item.writer} ·{" "}
+                    {label(item.station)} · {item.platform} · {item.writer} ·{" "}
                     {item.category}
                   </p>
                   {item.incoming && <blockquote>{item.incoming}</blockquote>}

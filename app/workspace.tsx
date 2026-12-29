@@ -260,7 +260,9 @@ export function Notifications({
                   : i.state === "Approved"
                     ? "Ready to share"
                     : "Review requested"}{" "}
-                · {i.writer} · {i.station}
+                · {i.writer} ·{" "}
+                {desk.directory.find((s) => s.station === i.station)?.name ??
+                  i.station}
               </small>
             </span>
             <ChevronRight />

@@ -10,7 +10,9 @@ import {
 import {
   categories,
   platforms,
-  stations,
+  kinds,
+  stages,
+  evidenceTypes,
   type Member,
 } from "../../../lib/desk";
 
@@ -52,7 +54,7 @@ const url = z
 const draft = z.object({
   kind: z.enum(["Post", "Reply"]),
   platform: z.enum(platforms),
-  station: z.enum(stations),
+  station: z.string().min(1).max(80),
   title: z.string().trim().min(1).max(140),
   category: z.enum(categories),
   body: z.string().trim().min(1).max(5000),
@@ -60,6 +62,44 @@ const draft = z.object({
   source: z.union([z.literal(""), url]),
 });
 const integer = z.number().int().positive();
+const nameField = z
+  .string()
+  .trim()
+  .max(80)
+  .regex(/\p{L}/u, "Enter a station name.")
+  .transform((v) => v.normalize().replace(/\s+/g, " "));
+const stationFields = z.object({
+  name: nameField,
+  hindi: nameField,
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(
+      /^[A-Z][A-Z0-9]{0,7}$/,
+      "Use 1–8 letters or digits, starting with a letter.",
+    ),
+});
+const logFields = z.object({
+  title: z.string().trim().min(1).max(140),
+  notes: z.string().trim().max(3000),
+  kind: z.enum(kinds),
+  status: z.string(),
+  evidence: z.enum(evidenceTypes),
+  reference: z.string().trim().max(180),
+  source: z.union([z.literal(""), url]),
+  document_date: z.iso
+    .date()
+    .refine((d) => d >= "0001-01-01")
+    .nullable(),
+});
+async function stationName(c: PoolClient, key: string) {
+  const row = (
+    await c.query("SELECT name FROM stations WHERE station=$1", [key])
+  ).rows[0];
+  if (!row) throw new Problem("Unknown station. Refresh and try again.");
+  return row.name as string;
+}
 const assignable = z.enum(["Reviewer", "Creator", "Viewer"]);
 const account = z.object({
   name: z
@@ -72,7 +112,8 @@ const account = z.object({
 async function current(req: NextRequest, c: PoolClient): Promise<Member> {
   const token = digest(req.cookies.get("hub_session")?.value || "");
   // Serialize writes for the same account, including suspension and password changes.
-  const lock = req.method === "POST" ? " FOR UPDATE OF m" : "";
+  // Allow FK checks on the author while another editor inserts a log revision.
+  const lock = req.method === "POST" ? " FOR NO KEY UPDATE OF m" : "";
   const me = (
     await c.query(
       "SELECT m.id,m.name,m.role FROM members m JOIN sessions s ON m.id=s.member WHERE m.active AND s.token=$1 AND s.expires>now()" +
@@ -118,8 +159,20 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
         },
         400,
       );
-    if ((e as { code?: string }).code === "23505")
+    if ((e as { code?: string }).code === "23505") {
+      const field = (e as { constraint?: string }).constraint;
+      if (field === "station_name_unique" || field === "stations_code_key")
+        return json(
+          { error: "A station already uses that name or code." },
+          409,
+        );
+      if (field === "station_log_pkey")
+        return json(
+          { error: "Another update was saved. Refresh before editing again." },
+          409,
+        );
       return json({ error: "That username is taken." }, 409);
+    }
     console.error("Hub request failed", (e as { code?: string }).code);
     return json(
       {
@@ -171,6 +224,7 @@ const clearLimit = (c: PoolClient, bucket: string) =>
 
 export async function GET(req: NextRequest) {
   return db(async (c) => {
+    await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
     const members = (
       await c.query(
@@ -206,7 +260,25 @@ export async function GET(req: NextRequest) {
         [me.id],
       )
     ).rows[0].ready;
-    return json({ me, members, items, events, invites, hasRecovery });
+    const directory = (
+      await c.query(
+        "SELECT station,name,hindi,code,revision FROM stations ORDER BY position",
+      )
+    ).rows;
+    const log = (
+      await c.query(`SELECT l.*, to_char(l.document_date,'YYYY-MM-DD') AS document_date, m.name AS editor
+      FROM station_log l JOIN members m ON m.id=l.actor ORDER BY l.updated DESC, l.revision DESC`)
+    ).rows;
+    return json({
+      me,
+      members,
+      items,
+      events,
+      invites,
+      hasRecovery,
+      directory,
+      log,
+    });
   });
 }
 export async function POST(req: NextRequest) {
@@ -446,6 +518,115 @@ export async function POST(req: NextRequest) {
       return json({ message: "Access updated for " + target.name + "." });
     }
     if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
+    if (action === "addStation" || action === "editStation") {
+      if (me.role !== "Admin")
+        throw new Problem("Only admins can manage stations.", 403);
+      const f = stationFields.parse(input);
+      const adding = action === "addStation";
+      const key = adding
+        ? random()
+        : z.string().min(1).max(80).parse(input.station);
+      const values = [key, f.name, f.hindi, f.code];
+      const result = adding
+        ? await c.query(
+            "INSERT INTO stations(station,name,hindi,code) VALUES($1,$2,$3,$4)",
+            values,
+          )
+        : await c.query(
+            "UPDATE stations SET name=$2,hindi=$3,code=$4,revision=revision+1 WHERE station=$1 AND revision=$5",
+            [...values, integer.parse(input.revision)],
+          );
+      if (!result.rowCount)
+        throw new Problem(
+          "Station changed. Refresh before editing again.",
+          409,
+        );
+      await c.query("INSERT INTO events(actor,action) VALUES ($1,$2)", [
+        me.id,
+        (adding ? "added station " : "edited station ") +
+          f.name +
+          " (" +
+          f.code +
+          ")",
+      ]);
+      return json({ stationKey: key });
+    }
+    if (action === "addTopic" || action === "editTopic") {
+      const f = logFields.parse(input);
+      const adding = action === "addTopic";
+      const key = z.string().min(1).max(80).parse(input.station);
+      const name = await stationName(c, key);
+      const topic = adding
+        ? random()
+        : z.string().min(1).max(80).parse(input.topic);
+      let author = me.id,
+        revision = 1;
+      if (!adding) {
+        const last = (
+          await c.query(
+            "SELECT author,revision,kind FROM station_log WHERE topic=$1 AND station=$2 ORDER BY revision DESC LIMIT 1",
+            [topic, key],
+          )
+        ).rows[0];
+        if (!last || last.revision !== integer.parse(input.revision))
+          throw new Problem(
+            "This record changed. Refresh before editing again.",
+            409,
+          );
+        if (last.author !== me.id && me.role === "Creator")
+          throw new Problem(
+            "Only the author, reviewers or admins can update this record.",
+            403,
+          );
+        if (last.kind !== f.kind)
+          throw new Problem("Record type cannot be changed.");
+        author = last.author;
+        revision = last.revision + 1;
+      }
+      if (!(stages[f.kind] as readonly string[]).includes(f.status))
+        throw new Problem("Choose a valid status for this record.");
+      if (f.evidence === "None") {
+        if (f.source || f.reference || f.document_date)
+          throw new Problem("Select the document type first.");
+        if (f.kind === "Project" && f.status !== "Proposed")
+          throw new Problem(
+            "Add a dated official notice or RTI reply for this project status.",
+          );
+      } else if (!f.document_date || !(f.source || f.reference)) {
+        throw new Problem(
+          "Add the document date and its reference number or HTTPS link.",
+        );
+      }
+      await c.query(
+        `INSERT INTO station_log(topic,revision,station,author,actor,kind,title,status,notes,evidence,reference,source,document_date)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          topic,
+          revision,
+          key,
+          author,
+          me.id,
+          f.kind,
+          f.title,
+          f.status,
+          f.notes,
+          f.evidence,
+          f.reference,
+          f.source,
+          f.document_date,
+        ],
+      );
+      await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [
+        me.id,
+        (adding ? "added " : "updated ") +
+          name +
+          " · " +
+          f.title +
+          " · " +
+          f.status,
+      ]);
+      return json({ stationKey: key, topic });
+    }
     async function record(id: number, label: string) {
       await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
         me.id,
@@ -456,6 +637,7 @@ export async function POST(req: NextRequest) {
     }
     if (action === "create" || action === "edit") {
       const d = draft.parse(input.draft);
+      await stationName(c, d.station);
       if (d.kind === "Reply" && !d.incoming)
         throw new Problem("Paste the original comment first.");
       const values = [

@@ -1,0 +1,240 @@
+.stations {
+  display: grid;
+  grid-template-columns: minmax(255px, 29%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.stations .directory {
+  padding: 16px;
+}
+.directory .search {
+  margin: 16px 0 10px;
+}
+.directory .search svg {
+  top: 14px;
+}
+.places {
+  display: grid;
+  gap: 4px;
+  max-height: 64vh;
+  overflow: auto;
+  padding: 4px;
+}
+.places button {
+  width: 100%;
+  text-align: left;
+  justify-content: start;
+  border: 1px solid transparent;
+  padding: 12px 8px;
+}
+.places button b,
+.stage {
+  font-size: 12px;
+  color: var(--green);
+  background: var(--hover);
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.places button b {
+  min-width: 48px;
+  white-space: nowrap;
+  text-align: center;
+}
+.places button svg {
+  margin-left: auto;
+  width: 16px;
+  color: var(--muted);
+}
+.places button[aria-pressed="true"] {
+  background: var(--hover);
+  border-color: var(--green);
+}
+.places button[aria-pressed="true"] b,
+.st-tabs button[aria-pressed="true"] {
+  background: var(--cta);
+  color: white;
+  border-color: transparent;
+}
+.station-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  scroll-margin-top: 84px;
+}
+.st-row,
+.st-buttons,
+.station-heading,
+.idea-card,
+.document,
+.st-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.st-row,
+.idea-card {
+  justify-content: space-between;
+}
+.station-heading {
+  gap: 14px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.station-heading svg {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  background: #173650;
+  color: #ffcb78;
+  padding: 10px;
+  border-radius: 13px;
+}
+.station-heading h2 {
+  font-size: 25px;
+  margin-block: 2px 4px;
+}
+.station-heading small {
+  color: var(--green);
+  font-weight: bold;
+  letter-spacing: 0.12em;
+}
+.idea-card {
+  background: var(--hover);
+  border-radius: 12px;
+  margin-top: 18px;
+  padding: 16px;
+}
+.idea-card div {
+  flex: 1 1 255px;
+}
+.idea-card strong {
+  color: var(--green);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.idea-card strong svg,
+.document svg {
+  flex: none;
+}
+.idea-card p {
+  color: var(--ink);
+  margin-top: 6px;
+  line-height: 1.65;
+}
+.st-tabs {
+  gap: 6px;
+  margin-top: 18px;
+}
+.st-tabs button {
+  font-size: 13px;
+  padding: 7px 10px;
+}
+.tracker article {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 18px;
+}
+.notes {
+  white-space: pre-wrap;
+}
+.st-buttons {
+  justify-content: flex-end;
+}
+.document,
+.tracker details div {
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--quiet);
+  font-size: 14px;
+}
+.document a,
+.tracker summary {
+  color: var(--green);
+  cursor: pointer;
+}
+.tracker details div {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.st-empty {
+  padding-top: 16px;
+  font-size: 14px;
+}
+.station-form {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 24px;
+  width: min(520px, 94vw);
+  max-height: 90dvh;
+}
+.station-form::backdrop {
+  background: #0a213a88;
+  backdrop-filter: blur(3px);
+}
+.station-form .st-row button {
+  padding: 6px;
+}
+.station-form input[name="code"] {
+  text-transform: uppercase;
+}
+@media (max-width: 1100px) and (min-width: 901px) {
+  .stations {
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .stations .directory {
+    padding: 11px;
+  }
+}
+@media (max-width: 760px) {
+  .stations {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .places {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: 186px;
+  }
+  .places button {
+    padding: 8px;
+    gap: 6px;
+  }
+  .places button svg {
+    display: none;
+  }
+  .places button b {
+    min-width: 0;
+    padding: 4px;
+  }
+  .station-form {
+    padding: 16px;
+  }
+  .station-form .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 500px) {
+  .places {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 145px;
+  }
+  .station-heading h2 {
+    font-size: 22px;
+  }
+  .stations .panel {
+    padding: 14px;
+  }
+}
+.hero small,
+.hero h2,
+.hero p {
+  overflow-wrap: anywhere;
+}

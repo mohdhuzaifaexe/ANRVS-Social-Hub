@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { random, hashPassword, matches } from "../lib/password.mjs";
-import { idea, suggest, stations, changeStation } from "../lib/desk.ts";
+import {
+  idea,
+  suggest,
+  stations,
+  changeStation,
+  topicDraft,
+} from "../lib/desk.ts";
 
 test("six distinct station ideas and editable platform variants", () => {
   assert.equal(stations.length, 6);
@@ -41,12 +47,54 @@ test("changing stations updates unedited templates on all platforms", () => {
 test("changing a custom draft or reply requires confirmation", () => {
   const example = idea(0, "Facebook");
   for (const edit of [
-    { body: "Custom post" }, { title: "My title" },
-    { source: "https://example.org" }, { category: "Official update" },
+    { body: "Custom post" },
+    { title: "My title" },
+    { source: "https://example.org" },
+    { category: "Official update" },
     { kind: "Reply", incoming: "Please advise" },
   ]) {
     assert.equal(changeStation({ ...example, ...edit }, "Malipur"), null);
   }
   const blank = { ...example, title: "", body: "" };
   assert.equal(changeStation(blank, "Malipur").station, "Malipur");
+});
+
+test("directory uses stable keys, not sorted positions or mutable display names", () => {
+  const rows = [
+    { station: "custom", name: "New Road", hindi: "नया रोड", code: "NEW" },
+    { station: "Tanda", name: "Tanda Town", hindi: "टांडा नगर", code: "TD" },
+  ];
+  for (const p of ["Facebook", "Instagram", "X"]) {
+    const custom = idea(0, p, rows);
+    const tanda = idea(1, p, rows);
+    assert.equal(custom.category, "Question");
+    assert.match(custom.body, /नया रोड/);
+    assert.equal(tanda.category, "Demand");
+    assert.equal(tanda.station, "Tanda");
+    assert.match(tanda.body, /टांडा नगर/);
+    assert.deepEqual(changeStation(tanda, "custom", rows), custom);
+    assert.deepEqual(changeStation(custom, "Tanda", rows), tanda);
+    assert.equal(
+      changeStation({ ...custom, body: "my words" }, "Tanda", rows),
+      null,
+    );
+  }
+});
+test("record suggestion asks for feedback without copying private notes or approval status", () => {
+  const d = topicDraft(
+    { station: "TD-key", hindi: "टांडा" },
+    {
+      title: "यात्री सुविधा",
+      kind: "Project",
+      notes: "private",
+      status: "Sanctioned",
+      reference: "Private ID",
+      source: "https://example.org/doc",
+    },
+  );
+  assert.equal(d.source, "https://example.org/doc");
+  assert.equal(d.category, "Question");
+  assert.equal(d.station, "TD-key");
+  assert.match(d.body, /टांडा/);
+  assert.doesNotMatch(JSON.stringify(d), /private|sanctioned/i);
 });
