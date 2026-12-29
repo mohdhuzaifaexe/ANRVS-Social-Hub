@@ -158,3 +158,14 @@ Apply to ANRVS-007. Back up important data with the private database stopped. Th
 - All signed-in teammates can view and download. Admins, reviewers and creators can upload. Uploaders with write access and admins may edit unused metadata. Only admins may permanently delete an unused image. Saved attachments protect the image and its metadata, even on drafts. Save a draft after detaching to release its reference. Stations with assigned images cannot be deleted.
 - Reviewers see the attachments in order. After approval, download and attach them manually, copy the approved wording and supply the alt text on the destination platform. The hub does not publish automatically.
 - The media and item_media tables are part of the private PostgreSQL database. Both image copies and thumbnails are included in database backups. The Windows launcher keeps them on this computer. An external DATABASE_URL stores images on that database server. Watch disk usage and keep backups private. No upload goes into public/ or Git. Activity shows recent team actions including uploads, edits and deletion.
+
+## ANRVS-009 • Platform versions
+
+Apply to ANRVS-008 and restart with `.\START.cmd`. For a separately configured database, run `npm run setup` first. Setup adds a nullable version_group and a unique index. Existing posts stay independent.
+
+1. Save a post and open **Post details → Create versions**. The author can use any of their posts while they have write access. Reviewers and admins can also adapt another writer's Approved or Shared post. Viewers can browse versions. Replies have no versions.
+2. Select one or both missing platforms. Each caption starts with the saved wording. Edit the captions separately, then create the drafts together. The station, title, category, source link and image order come from the selected post. The source field stays separate from the caption.
+3. Use **Platform versions** to move between drafts and check the state of each. Once linked, the station and platform stay fixed on every version. Start a separate post for a different station. Each set allows one post per platform. If another teammate creates the same version, refresh to see it. A conflict cancels the entire batch.
+4. The person creating each new version becomes its author. Edits to captions and attachments apply only to the selected version. Review, approval, feedback, schedule, campaign, assignment and shared links are independent. Submit each new draft for review and plan it separately. Publishing is manual.
+
+Instagram drafts without images display a reminder. The X estimate uses a standard 280 character budget, NFC text, Unicode weights, common emoji clusters and 23 characters per HTTP(S) link. It is advisory. URL boundaries, bare domains and some emoji can differ from [X's count](https://docs.x.com/fundamentals/counting-characters). Confirm the final text on X before posting.

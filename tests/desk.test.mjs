@@ -7,6 +7,7 @@ import {
   stations,
   changeStation,
   topicDraft,
+  estimateX,
   isBuiltInStation,
 } from "../lib/desk.ts";
 
@@ -150,4 +151,11 @@ test("a template with images is protected when changing stations", () => {
   const draft = { ...idea(0, "Facebook"), images: [7, 8] };
   assert.equal(changeStation(draft, "Malipur"), null);
   assert.deepEqual(changeStation(draft, "Tanda")?.images, [7, 8]);
+});
+
+test("standard X estimate covers Hindi, composed text, links and grouped emoji", () => {
+  assert.equal(estimateX("टांडा"), 5);
+  assert.equal(estimateX("e\u0301"), 1);
+  assert.equal(estimateX("🚆👨‍👩‍👧‍👦"), 4);
+  assert.equal(estimateX("A https://example.org/a/long/source/path"), 25);
 });

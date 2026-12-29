@@ -11,6 +11,7 @@ import {
 import { attached, MediaLibrary, Attachments, PostImages } from "./media";
 import { Calendar, PlanDialog, PlanSummary, type Planner } from "./calendar";
 import { Stations } from "./stations";
+import { Versions, VersionEditor, CaptionHint } from "./versions";
 import { Team } from "./team";
 import {
   TrainFront,
@@ -196,6 +197,7 @@ export default function Home() {
   const [filter, setFilter] = useState(""),
     [station, setStation] = useState(""),
     [query, setQuery] = useState("");
+  const [adapting, setAdapting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null),
     [item, setItem] = useState<Item | null>(null);
   const [recover, setRecover] = useState(false);
@@ -205,6 +207,7 @@ export default function Home() {
     [copied, setCopied] = useState(false),
     [chosen, choose] = useState("");
   function close() {
+    setAdapting(false);
     setPlanner(null);
     setDraft(null);
     setItem(null);
@@ -305,6 +308,10 @@ export default function Home() {
         addTopic: "Record added",
         editTopic: "Update saved",
         create: "Draft saved",
+        createVersions:
+          result?.ids?.length === 2
+            ? "Two drafts created"
+            : "Platform draft created",
         edit: "Changes saved",
         submit: "Sent for review",
         approve: "Approved",
@@ -1015,6 +1022,7 @@ export default function Home() {
       {open && (
         <div className="overlay">
           <section
+            key={String(item?.id) + "-" + adapting + "-" + !!draft}
             className={draft ? "dialog studio" : "dialog"}
             role="dialog"
             aria-modal="true"
@@ -1022,24 +1030,40 @@ export default function Home() {
           >
             <div className="title">
               <h2>
-                {draft
-                  ? item
-                    ? "Edit draft"
-                    : "New " + draft.kind.toLowerCase()
-                  : item?.kind + " details"}
+                {adapting
+                  ? "Create versions"
+                  : draft
+                    ? item
+                      ? "Edit draft"
+                      : "New " + draft.kind.toLowerCase()
+                    : item?.kind + " details"}
               </h2>
               <button
                 aria-label="Close"
                 disabled={busy}
                 onClick={() => {
-                  if (!draft || confirm("Close without saving changes?"))
+                  if (
+                    (!draft && !adapting) ||
+                    confirm("Close without saving changes?")
+                  )
                     close();
                 }}
               >
                 <X />
               </button>
             </div>
-            {draft ? (
+            {adapting && item ? (
+              <VersionEditor
+                item={item}
+                desk={desk}
+                busy={busy}
+                cancel={() => {
+                  setAdapting(false);
+                  setError("");
+                }}
+                save={(targets) => change("createVersions", { targets })}
+              />
+            ) : draft ? (
               <div className="studio-grid">
                 <form
                   onSubmit={(e) => {
@@ -1051,6 +1075,7 @@ export default function Home() {
                     <label>
                       Station
                       <select
+                        disabled={!!item?.version_group}
                         value={draft.station}
                         onChange={(e) => {
                           const station = e.target.value;
@@ -1099,6 +1124,7 @@ export default function Home() {
                     <label>
                       Platform
                       <select
+                        disabled={!!item?.version_group}
                         value={draft.platform}
                         onChange={(e) => {
                           const p = e.target.value,
@@ -1123,6 +1149,11 @@ export default function Home() {
                       </select>
                     </label>
                   </div>
+                  {item?.version_group && (
+                    <small>
+                      Linked versions keep their station and platform.
+                    </small>
+                  )}
                   <label>
                     Internal title
                     <input
@@ -1230,6 +1261,16 @@ export default function Home() {
                     {item.body}
                   </div>
                   <PostImages images={attached(desk, item.images)} />
+                  {item.kind === "Post" &&
+                    (item.platform === "X" ||
+                      (item.platform === "Instagram" &&
+                        !item.images?.length)) && (
+                      <CaptionHint
+                        platform={item.platform}
+                        body={item.body}
+                        photos={item.images?.length ?? 0}
+                      />
+                    )}
                   {item.source && (
                     <a
                       href={item.source}
@@ -1239,6 +1280,19 @@ export default function Home() {
                       Source · {new URL(item.source).hostname} ↗
                     </a>
                   )}
+                  <Versions
+                    item={item}
+                    desk={desk}
+                    busy={busy}
+                    start={() => {
+                      setError("");
+                      setAdapting(true);
+                    }}
+                    open={(version) => {
+                      close();
+                      setItem(version);
+                    }}
+                  />
                   <PlanSummary
                     desk={desk}
                     item={item}

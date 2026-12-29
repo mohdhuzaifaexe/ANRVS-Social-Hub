@@ -80,6 +80,7 @@ export type Campaign = {
   revision: number;
 };
 export type Item = Draft & {
+  version_group: number | null;
   due: string | null;
   assignee: number | null;
   campaign: number | null;
@@ -259,4 +260,43 @@ export function suggest(comment: string) {
   if (/समर्थन|धन्यवाद|बधाई|support|thanks|बहुत अच्छी|साथ हैं/i.test(comment))
     return "समर्थन के लिए आपका धन्यवाद। यात्रियों की ज़रूरतों को उठाने में आपका साथ हमारे लिए महत्वपूर्ण है।";
   return "अपनी बात रखने के लिए धन्यवाद। कृपया बताएं कि आपके अनुसार किस बदलाव से यात्रियों को सबसे अधिक लाभ होगा।";
+}
+
+export function canAdapt(item: Item, member: Member) {
+  return (
+    item.kind === "Post" &&
+    member.role !== "Viewer" &&
+    (item.author === member.id ||
+      (["Admin", "Reviewer"].includes(member.role) &&
+        ["Approved", "Shared"].includes(item.state)))
+  );
+}
+
+// A writing aid for standard posts, not a substitute for X's full URL and emoji parser.
+// https://docs.x.com/fundamentals/counting-characters
+export function estimateX(text: string) {
+  const normalized = text
+    .trim()
+    .normalize("NFC")
+    .replace(/https?:\/\/[^\s]+/giu, "a".repeat(23));
+  let weight = 0;
+  for (const { segment } of new Intl.Segmenter("en", {
+    granularity: "grapheme",
+  }).segment(normalized)) {
+    if (/\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(segment)) {
+      weight += 2;
+      continue;
+    }
+    for (const ch of segment) {
+      const n = ch.codePointAt(0)!;
+      weight +=
+        n <= 4351 ||
+        (n >= 8192 && n <= 8205) ||
+        (n >= 8208 && n <= 8223) ||
+        (n >= 8242 && n <= 8247)
+          ? 1
+          : 2;
+    }
+  }
+  return weight;
 }

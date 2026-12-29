@@ -164,7 +164,11 @@ test(
           [admin, creator].map((cookie) =>
             fetch(base + "/api/hub", {
               method: "POST",
-              headers: { origin: base, "content-type": "application/json", cookie },
+              headers: {
+                origin: base,
+                "content-type": "application/json",
+                cookie,
+              },
               body: JSON.stringify(next),
             }),
           ),
@@ -285,7 +289,9 @@ test(
           const snapshot = await call(viewer);
           assert.ok(snapshot.directory.some((s) => s.station === key));
           const list = kind === "Issue" ? snapshot.log : snapshot.items;
-          assert.ok(list.some((row) => row.station === key && row.kind === kind));
+          assert.ok(
+            list.some((row) => row.station === key && row.kind === kind),
+          );
         }
       },
     );
@@ -384,11 +390,19 @@ test(
       async () => {
         const create = async (format, colour) =>
           sharp({
-            create: { width: 860, height: 120, channels: 3, background: colour },
+            create: {
+              width: 860,
+              height: 120,
+              channels: 3,
+              background: colour,
+            },
           })
             .toFormat(format)
             .toBuffer();
-        const image = await create("jpeg", "#" + randomBytes(3).toString("hex"));
+        const image = await create(
+          "jpeg",
+          "#" + randomBytes(3).toString("hex"),
+        );
         async function upload(
           cookie,
           bytes,
@@ -445,7 +459,9 @@ test(
         assert.equal(file.thumbnail, undefined);
         assert.equal(file.original_hash, undefined);
         const get = (cookie, params = "") =>
-          fetch(base + "/api/hub?image=" + first + params, { headers: { cookie } });
+          fetch(base + "/api/hub?image=" + first + params, {
+            headers: { cookie },
+          });
         assert.equal((await get("")).status, 401);
         const download = await get(viewer, "&download=1");
         assert.equal(download.status, 200);
@@ -487,7 +503,10 @@ test(
         );
         await call(
           creator,
-          { action: "create", draft: { ...post, images: Array(5).fill(first) } },
+          {
+            action: "create",
+            draft: { ...post, images: Array(5).fill(first) },
+          },
           400,
         );
         await call(
@@ -505,7 +524,12 @@ test(
         await call(admin, { ...edit, revision: 2 }, 409);
         await call(
           creator,
-          { action: "edit", id, revision: 1, draft: { ...post, images: [third] } },
+          {
+            action: "edit",
+            id,
+            revision: 1,
+            draft: { ...post, images: [third] },
+          },
           409,
         );
         assert.deepEqual((await saved()).images, [second, first]);
@@ -530,7 +554,104 @@ test(
           409,
         );
         assert.deepEqual((await saved()).images, [second]);
-        await call(admin, { action: "deleteImage", mediaId: third, revision: 1 });
+        await call(admin, {
+          action: "deleteImage",
+          mediaId: third,
+          revision: 1,
+        });
+      },
+    );
+    await t.test(
+      "linked drafts keep ordered media and independent review, plan and credit",
+      async () => {
+        const media = (await call(creator)).media
+          .filter((m) => !m.station || m.station === "Tanda")
+          .map((m) => m.id)
+          .slice(0, 4);
+        assert.ok(media.length);
+        const post = {
+          ...draft,
+          kind: "Post",
+          incoming: "",
+          source: "https://example.org/report",
+          images: media,
+        };
+        const { id } = await call(creator, { action: "create", draft: post });
+        const x = { platform: "X", body: "टांडा पर आपकी राय?" };
+        const ig = { platform: "Instagram", body: "रेल सेवा #ANRVS" };
+        const command = {
+          action: "createVersions",
+          id,
+          revision: 1,
+          targets: [x, ig],
+        };
+        await call(viewer, command, 403);
+        await call(reviewer, command, 403);
+        await call(creator, { ...command, targets: [x, x] }, 400);
+        await call(
+          creator,
+          { ...command, targets: [ig, { ...x, body: " " }] },
+          400,
+        );
+        await call(
+          creator,
+          { ...command, targets: [{ ...x, platform: "Facebook" }] },
+          400,
+        );
+        await call(creator, { action: "submit", id, revision: 1 });
+        await call(reviewer, {
+          action: "approve",
+          id,
+          revision: 2,
+          verified: true,
+        });
+        await call(creator, command, 409);
+        const { ids } = await call(reviewer, { ...command, revision: 3 });
+        const d = await call(reviewer);
+        const group = d.items.filter((i) => i.version_group === id);
+        assert.equal(group.length, 3);
+        assert.equal(group.find((i) => i.id === id).state, "Approved");
+        for (const [n, target] of [ig, x].entries()) {
+          const version = group.find((i) => i.id === ids[n]);
+          assert.equal(version.platform, target.platform);
+          assert.equal(version.body, target.body);
+          assert.equal(version.author, d.me.id);
+          assert.equal(version.state, "Draft");
+          assert.equal(version.source, post.source);
+          assert.equal(version.due, null);
+          assert.equal(version.permalink, "");
+          assert.deepEqual(version.images, media);
+        }
+        const edit = { id: ids[0], action: "edit", revision: 1 };
+        await call(reviewer, { ...edit, draft: post }, 409);
+        await call(
+          reviewer,
+          {
+            ...edit,
+            draft: { ...post, ...ig, station: "Malipur", images: [] },
+          },
+          409,
+        );
+        await call(reviewer, {
+          ...edit,
+          draft: { ...post, ...ig, body: "Changed", images: [] },
+        });
+        await call(reviewer, { ...command, id: ids[1], targets: [ig] }, 409);
+        const after = (await call(viewer)).items.find((i) => i.id === ids[1]);
+        assert.deepEqual(after.images, media);
+        assert.equal(after.body, x.body);
+        const single = await call(creator, { action: "create", draft: post });
+        const once = { ...command, id: single.id, targets: [x] };
+        await call(creator, once);
+        await call(creator, { ...command, id: single.id, revision: 2 }, 409);
+        assert.equal(
+          (await call(viewer)).items.filter(
+            (i) => i.version_group === single.id,
+          ).length,
+          2,
+        );
+        const reply = await call(creator, { action: "create", draft });
+        await call(creator, { ...once, id: reply.id }, 403);
       },
     );
     const { id } = await call(admin, { action: "create", draft });

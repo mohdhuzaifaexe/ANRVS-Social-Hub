@@ -118,3 +118,8 @@ CREATE TABLE IF NOT EXISTS item_media (
  PRIMARY KEY(item,position), UNIQUE(item,media_id)
 );
 CREATE INDEX IF NOT EXISTS item_media_by_image ON item_media(media_id);
+
+-- ANRVS-009. The first post in a set points to itself. Standalone posts stay independent.
+ALTER TABLE items ADD COLUMN IF NOT EXISTS version_group integer REFERENCES items(id);
+CREATE UNIQUE INDEX IF NOT EXISTS items_group_platform ON items(version_group,platform)
+ WHERE version_group IS NOT NULL;

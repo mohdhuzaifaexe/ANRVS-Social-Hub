@@ -16,6 +16,7 @@ import {
   matches,
 } from "../../../lib/password.mjs";
 import {
+  canAdapt,
   categories,
   platforms,
   kinds,
@@ -193,6 +194,11 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
       );
     if ((e as { code?: string }).code === "23505") {
       const field = (e as { constraint?: string }).constraint;
+      if (field === "items_group_platform")
+        return json(
+          { error: "That platform already has a version. Refresh to open it." },
+          409,
+        );
       if (field === "campaigns_name_unique")
         return json({ error: "A campaign already uses this name." }, 409);
       if (field === "station_name_unique" || field === "stations_code_key")
@@ -801,7 +807,7 @@ export async function POST(req: NextRequest) {
       }
       const id = integer.parse(input.id);
       const saved = await c.query(
-        "UPDATE items SET kind=$1,platform=$2,station=$3,title=$4,category=$5,body=$6,incoming=$7,source=$8,revision=revision+1,updated=now(),state='Draft' WHERE author=$9 AND id=$10 AND revision=$11 AND kind=$1 AND state IN ('Draft','Changes')",
+        "UPDATE items SET kind=$1,platform=$2,station=$3,title=$4,category=$5,body=$6,incoming=$7,source=$8,revision=revision+1,updated=now(),state='Draft' WHERE author=$9 AND id=$10 AND revision=$11 AND kind=$1 AND (version_group IS NULL OR (platform=$2 AND station=$3)) AND state IN ('Draft','Changes')",
         [...values, id, integer.parse(input.revision)],
       );
       if (!saved.rowCount)
@@ -824,6 +830,65 @@ export async function POST(req: NextRequest) {
     if (!row || row.revision !== input.revision)
       throw new Problem("This item has changed. Refresh the workspace.", 409);
     const reviewer = ["Admin", "Reviewer"].includes(me.role);
+    if (action === "createVersions") {
+      if (!canAdapt(row, me))
+        throw new Problem(
+          "Only the writer or a reviewer of approved or shared posts can create versions.",
+          403,
+        );
+      const targets = z
+        .array(draft.pick({ platform: true, body: true }))
+        .min(1)
+        .max(2)
+        .parse(input.targets);
+      if (
+        new Set([row.platform, ...targets.map((t) => t.platform)]).size !==
+        targets.length + 1
+      )
+        throw new Problem("Select each new platform only once.");
+      const group = row.version_group ?? id;
+      if (!row.version_group)
+        await c.query(
+          "UPDATE items SET version_group=id, revision=revision+1 WHERE id=$1",
+          [id],
+        );
+      // Keep insert order stable across requests. The unique index arbitrates concurrent saves.
+      targets.sort(
+        (a, b) => platforms.indexOf(a.platform) - platforms.indexOf(b.platform),
+      );
+      const ids: number[] = [];
+      for (const target of targets) {
+        const created = await c.query(
+          `INSERT INTO items(kind,platform,station,title,category,body,source,author,version_group)
+           VALUES('Post',$1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+          [
+            target.platform,
+            row.station,
+            row.title,
+            row.category,
+            target.body,
+            row.source,
+            me.id,
+            group,
+          ],
+        );
+        const nextId = created.rows[0].id;
+        ids.push(nextId);
+        await c.query(
+          "INSERT INTO item_media(item,media_id,position) SELECT $1,media_id,position FROM item_media WHERE item=$2",
+          [nextId, id],
+        );
+        await c.query(
+          "INSERT INTO events(actor,item,action) VALUES($1,$2,$3)",
+          [
+            me.id,
+            nextId,
+            "created a " + target.platform + " draft from " + row.platform,
+          ],
+        );
+      }
+      return json({ id: ids[0], ids });
+    }
     if (action === "planPost" || action === "unplanPost") {
       if (row.kind !== "Post" || row.state === "Shared")
         throw new Problem("Only unshared posts can be planned.", 409);

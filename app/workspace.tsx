@@ -17,6 +17,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { reminder } from "../lib/calendar";
+import { CaptionHint } from "./versions";
 import { type Media, type Draft, type Item, type Desk } from "../lib/desk";
 
 export function Mark({ logo }: { logo: string }) {
@@ -214,10 +215,17 @@ export function Preview({
           )}
         </div>
       </div>
-      <small>
-        {Array.from(d.body).length.toLocaleString("en-IN")} characters ·
-        Approximate preview
-      </small>
+      {d.kind === "Post" ? (
+        <CaptionHint
+          platform={d.platform}
+          body={d.body}
+          photos={images.length}
+        />
+      ) : (
+        <small>
+          {Array.from(d.body).length.toLocaleString("en-IN")} characters
+        </small>
+      )}
       <p>
         Only the text is copied after approval. Add media or a source to the
         public post separately.

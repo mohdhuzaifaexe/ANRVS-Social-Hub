@@ -44,6 +44,8 @@ const files = [
   "app/calendar.css",
   "lib/calendar.ts",
   "lib/media-store.ts",
+  "app/versions.tsx",
+  "app/versions.css",
   "app/media.css",
   "app/media.tsx",
   "app/stations.tsx",
