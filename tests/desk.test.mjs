@@ -105,3 +105,43 @@ test("station deletion protection follows the permanent key, not the display lab
   assert.equal(isBuiltInStation("Akbarpur Junction"), true);
   assert.equal(isBuiltInStation("custom-station-key"), false);
 });
+
+import {
+  indiaDay,
+  moveMonth,
+  datesFor,
+  reminder,
+  canPlan,
+} from "../lib/calendar.ts";
+
+test("IST midnight, leap days and Monday-based calendar boundaries", () => {
+  assert.equal(indiaDay(Date.parse("2026-12-31T18:30:00Z")), "2027-01-01");
+  assert.equal(moveMonth("2028-01-31", 1), "2028-02-29");
+  assert.equal(moveMonth("2027-01-31", -1), "2026-12-31");
+  const week = datesFor("2027-01-01", true);
+  assert.equal(week[0], "2026-12-28");
+  assert.equal(week[6], "2027-01-03");
+  const month = datesFor("2026-11-28", false);
+  assert.equal(month.length, 42);
+  assert.equal(month[0], "2026-10-26");
+  assert.equal(month[41], "2026-12-06");
+});
+test("reminders switch at the IST due time and stop when shared", () => {
+  const i = { due: "2027-01-01T00:01", state: "Approved" };
+  const now = Date.parse("2026-12-31T18:31:00Z");
+  assert.equal(reminder(i, now - 86400001), "");
+  assert.equal(reminder(i, now - 86400000), "Next 24h");
+  assert.equal(reminder(i, now + 1), "Overdue");
+  assert.equal(reminder({ ...i, state: "Shared" }, now + 1), "");
+  assert.equal(reminder({ ...i, due: null }, now), "");
+});
+test("planning respects content type, author and team roles", () => {
+  const i = { kind: "Post", state: "Draft", author: 2, assignee: null };
+  const creator = { id: 2, role: "Creator" };
+  assert.ok(canPlan(creator, i));
+  assert.ok(!canPlan(creator, { ...i, assignee: 3 }));
+  assert.ok(!canPlan({ ...creator, role: "Viewer" }, i));
+  assert.ok(canPlan({ role: "Reviewer", id: 9 }, i));
+  assert.ok(!canPlan({ role: "Admin" }, { ...i, kind: "Reply" }));
+  assert.ok(!canPlan({ role: "Admin" }, { ...i, state: "Shared" }));
+});

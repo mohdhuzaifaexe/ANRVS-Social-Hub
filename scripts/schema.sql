@@ -83,3 +83,18 @@ CREATE TABLE IF NOT EXISTS station_log (
  PRIMARY KEY(topic, revision)
 );
 CREATE INDEX IF NOT EXISTS station_log_by_station ON station_log(station, updated DESC);
+
+-- ANRVS-007. Planning never changes the post's approval state.
+CREATE TABLE IF NOT EXISTS campaigns (
+ id serial PRIMARY KEY, name text NOT NULL, goal text NOT NULL DEFAULT '',
+ starts date NOT NULL, ends date NOT NULL CHECK(ends >= starts),
+ revision integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS campaigns_name_unique ON campaigns(lower(name));
+CREATE TABLE IF NOT EXISTS post_plans (
+ item integer PRIMARY KEY REFERENCES items,
+ campaign integer REFERENCES campaigns,
+ assignee integer NOT NULL REFERENCES members,
+ due timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS post_plans_campaign ON post_plans(campaign, due);

@@ -287,6 +287,96 @@ test(
         }
       },
     );
+    await t.test(
+      "calendar roles, campaign dates, assignments and manual sharing",
+      async () => {
+        const campaign = {
+          action: "addCampaign",
+          name: "Plan " + random().slice(0, 10),
+          goal: "Check status",
+          starts: "2026-12-30",
+          ends: "2027-01-05",
+        };
+        await call(viewer, campaign, 403);
+        await call(creator, campaign, 403);
+        await call(admin, { ...campaign, ends: "2026-12-29" }, 400);
+        await call(reviewer, campaign);
+        await call(admin, campaign, 409);
+        const snapshot = await call(viewer);
+        const c = snapshot.campaigns.find((c) => c.name === campaign.name);
+        assert.equal(c.starts, campaign.starts);
+        const member = (await call(creator)).me.id;
+        const post = {
+          ...draft,
+          kind: "Post",
+          category: "Question",
+          platform: "X",
+          title: campaign.name,
+        };
+        const { id } = await call(creator, { action: "create", draft: post });
+        const plan = {
+          action: "planPost",
+          id,
+          revision: 1,
+          day: campaign.starts,
+          time: "00:01",
+          campaign: c.id,
+          assignee: member,
+        };
+        const getItem = async () =>
+          (await call(viewer)).items.find((i) => i.id === id);
+        await call(viewer, plan, 403);
+        await call(
+          creator,
+          { ...plan, assignee: (await call(reviewer)).me.id },
+          403,
+        );
+        await call(admin, { ...plan, assignee: snapshot.me.id }, 400);
+        await call(creator, { ...plan, day: "2027-01-06" }, 400);
+        await call(creator, { ...plan, time: "25:00" }, 400);
+        await call(creator, { ...plan, day: "2026-02-29" }, 400);
+        await call(creator, plan);
+        const planned = await getItem();
+        assert.equal(planned.state, "Draft");
+        assert.equal(planned.due, "2026-12-30T00:01");
+        assert.equal(planned.assignee, member);
+        assert.equal(planned.campaign, c.id);
+        await call(creator, plan, 409);
+        await call(creator, { action: "edit", id, revision: 2, draft }, 409);
+        const edit = { ...c, action: "editCampaign", goal: "Updated" };
+        await call(admin, { ...edit, starts: "2027-01-01" }, 409);
+        await call(admin, edit);
+        await call(admin, edit, 409);
+        const unplan = { action: "unplanPost", id, revision: 2 };
+        await call(creator, unplan);
+        assert.equal((await getItem()).due, null);
+        await call(creator, { action: "submit", id, revision: 3 });
+        await call(reviewer, { action: "approve", id, revision: 4 });
+        await call(admin, {
+          ...plan,
+          revision: 5,
+          day: campaign.ends,
+          time: "23:59",
+          assignee: (await call(reviewer)).me.id,
+        });
+        const moved = await getItem();
+        assert.equal(moved.due, "2027-01-05T23:59");
+        assert.equal(moved.state, "Approved");
+        await call(creator, { ...unplan, revision: 6 }, 403);
+        await call(reviewer, {
+          action: "shared",
+          id,
+          revision: 6,
+          link: "https://x.com/example/status/1",
+        });
+        const shared = await getItem();
+        assert.equal(shared.state, "Shared");
+        assert.equal(shared.campaign, c.id);
+        await call(admin, { ...unplan, revision: 7 }, 409);
+        const reply = await call(creator, { action: "create", draft });
+        await call(admin, { ...plan, id: reply.id }, 409);
+      },
+    );
     const { id } = await call(admin, { action: "create", draft });
     const action = (action, revision, extra = {}) => ({
       action,

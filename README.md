@@ -133,3 +133,16 @@ Initial codes are editable directory data. Reference material includes the [Indi
 As Admin, open **Stations → select the station → Edit station → Delete station**. Verify the saved name and code before confirming. Cancel leaves the station untouched. Deletion is permanent for the whole team and is logged in Activity. The name and code can be used again.
 
 The six built-in stations and any station with saved posts, replies or station records are protected. The API checks permissions and revision, and PostgreSQL prevents deletion if linked work was saved in the meantime. If the station changed, refresh and review it before trying again. No database migration is required.
+
+## ANRVS-007 • Calendar and campaigns
+
+Start with the ANRVS-006A checkout. Back up important data before updating, apply the patch and restart with `.\START.cmd`. For a separately configured development database, run `npm run setup` before Next.js. Setup adds the campaigns and post_plans tables. Existing posts stay unplanned until the team gives them a posting time.
+
+1. Open **Calendar**. Admins and reviewers can create or edit a campaign with a name, goal and inclusive date range. A campaign can cover several stations and platforms.
+2. Choose a day in Month or Week and use **Plan post** to select an unplanned post. To write one first, use **New post**, save the draft, then choose **Plan post** in its details. Station and platform filters prefill new drafts. Save separate posts for Facebook, Instagram and X.
+3. Choose a date and time in India, an optional campaign and an active assignee. Admins and reviewers can coordinate any unshared post. Creators can plan their own posts for themselves unless another teammate is assigned. Viewers can read the calendar. An assignment gives reminders and leaves authorship, approval and sharing permissions unchanged.
+4. Select a date for the day's list. Next 24h, Overdue and All cover all dates matching the filters. Use the pencil to reschedule or remove a plan. Removing it keeps the post. Changing a plan updates the post revision, so refresh before retrying stale edits.
+5. The bell shows upcoming and overdue work assigned to you. Time checks run while the app is open. Use Refresh for changes made by teammates. Review inactive assignments marked Reassign. There are no background alerts, automatic posting or connected social accounts.
+6. After an approved post has been published manually, record its public platform link. Campaign progress counts shared posts against all posts attached to the campaign, independent of calendar filters. Shared plans remain in the history. Shortening a campaign cannot exclude a linked post.
+
+The calendar uses Monday-based weeks and IST even when the computer uses a different time zone. Plans store the intended publishing time, not proof of the actual publication time.

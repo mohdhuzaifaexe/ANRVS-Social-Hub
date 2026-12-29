@@ -1,0 +1,278 @@
+.planner {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.cal-top,
+.cal-heading,
+.cal-row,
+.cal-top p,
+.plan-summary,
+.cal-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.cal-top p {
+  margin-right: auto;
+  font-size: 14px;
+}
+.cal-top .primary {
+  background: var(--cta);
+}
+.cal-heading,
+.plan-summary {
+  justify-content: space-between;
+}
+.cal-heading h2 {
+  margin-right: auto;
+  font-size: 20px;
+}
+.cal-heading button,
+.cal-row button,
+.cal-entry > button:not(.cal-item) {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.cal-row {
+  gap: 5px;
+}
+.cal-row button[aria-pressed="true"] {
+  background: var(--cta);
+  color: white;
+  border-color: var(--cta);
+}
+.cal-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0;
+}
+.cal-filters select {
+  padding: 9px;
+  font-size: 14px;
+}
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.month-grid > small {
+  text-align: center;
+  font-weight: 600;
+  background: var(--quiet);
+  padding: 9px 0;
+}
+.month-grid button {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  text-align: left;
+  gap: 3px;
+  min-width: 0;
+  min-height: 84px;
+  border-radius: 0;
+  border: 0;
+  padding: 7px;
+  overflow: hidden;
+}
+.month-grid button:focus-visible {
+  outline-offset: -4px;
+}
+.month-grid button b {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 25px;
+  height: 25px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.month-grid .adjacent {
+  color: var(--muted);
+  background: var(--quiet);
+}
+.month-grid button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--green);
+  background: var(--hover);
+}
+.month-grid .is-today b {
+  background: var(--accent);
+  color: #132737;
+}
+.month-grid button span {
+  border-left: 3px solid #438af0;
+  background: #438af018;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 5px;
+  border-radius: 4px;
+  color: var(--ink);
+}
+.month-grid button [data-platform="Instagram"] {
+  border-color: #d75394;
+  background: #d753941c;
+}
+.month-grid button [data-platform="X"] {
+  border-color: var(--ink);
+  background: var(--quiet);
+}
+.month-grid button em {
+  display: none;
+}
+.month-grid.week-grid button {
+  min-height: 152px;
+}
+.cal-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.cal-bottom section > .cal-row {
+  margin-top: 15px;
+}
+.cal-empty {
+  font-size: 14px;
+  margin-top: 18px;
+  line-height: 1.6;
+}
+.cal-empty svg {
+  vertical-align: middle;
+  color: var(--green);
+  margin-right: 5px;
+}
+.cal-entry,
+.campaign {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+  margin-top: 15px;
+}
+.cal-entry .cal-item {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
+  justify-items: start;
+  border: 0;
+  padding: 7px 5px;
+}
+.cal-item strong {
+  font-size: 16px;
+}
+.cal-item small:first-child {
+  font-weight: 600;
+  color: var(--green);
+}
+.cal-item small b {
+  color: #a4400c;
+}
+[data-theme="night"] .cal-item small b {
+  color: #ffbb82;
+}
+.campaign p {
+  font-size: 14px;
+  white-space: pre-wrap;
+  margin-top: 8px;
+}
+.campaign progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 13px 0 4px;
+  accent-color: var(--green);
+}
+.plan-summary {
+  padding: 12px;
+  background: var(--quiet);
+  border-radius: 10px;
+}
+.plan-summary button {
+  color: var(--green);
+}
+.plan-dialog p {
+  font-size: 14px;
+}
+.plan-dialog {
+  overflow-wrap: anywhere;
+}
+.plan-dialog form {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .cal-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .month-grid button {
+    min-height: 74px;
+    padding: 5px;
+  }
+}
+@media (max-width: 760px) {
+  .cal-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .month-grid button span,
+  .month-grid button small {
+    display: none;
+  }
+  .month-grid button em {
+    display: block;
+    margin: 0 auto;
+    padding: 1px 6px;
+    font-size: 11px;
+    background: var(--cta);
+    color: white;
+  }
+  .month-grid button,
+  .month-grid.week-grid button {
+    min-height: 61px;
+    align-items: center;
+    padding: 4px 0;
+  }
+  .cal-board > .cal-heading h2 {
+    width: 100%;
+    font-size: 18px;
+  }
+  .cal-top p {
+    width: 100%;
+    font-size: 13px;
+  }
+  .cal-top button {
+    flex: auto;
+    padding-inline: 8px;
+  }
+  .cal-top {
+    gap: 7px;
+  }
+  .cal-row button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .planner .panel {
+    padding: 14px;
+  }
+}
+@media (max-width: 380px) {
+  .planner .panel {
+    padding: 10px;
+  }
+  .cal-top button {
+    font-size: 13px;
+  }
+  .month-grid > small {
+    font-size: 10px;
+  }
+}

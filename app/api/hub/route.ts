@@ -64,6 +64,24 @@ const draft = z.object({
   source: z.union([z.literal(""), url]),
 });
 const integer = z.number().int().positive();
+const planDate = z.iso
+  .date()
+  .refine(
+    (d) => d >= "2000-01-01" && d <= "2099-12-31",
+    "Choose a date from 2000 to 2099.",
+  );
+const campaignFields = z.object({
+  name: z.string().trim().min(1).max(100),
+  goal: z.string().trim().max(500),
+  starts: planDate,
+  ends: planDate,
+});
+const planFields = z.object({
+  day: planDate,
+  time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
+  assignee: integer,
+  campaign: integer.nullable(),
+});
 const nameField = z
   .string()
   .trim()
@@ -165,6 +183,8 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
       );
     if ((e as { code?: string }).code === "23505") {
       const field = (e as { constraint?: string }).constraint;
+      if (field === "campaigns_name_unique")
+        return json({ error: "A campaign already uses this name." }, 409);
       if (field === "station_name_unique" || field === "stations_code_key")
         return json(
           { error: "A station already uses that name or code." },
@@ -242,7 +262,10 @@ export async function GET(req: NextRequest) {
     ).rows;
     const items = (
       await c.query(
-        "SELECT i.*,m.name AS writer FROM items i JOIN members m ON m.id=i.author ORDER BY updated DESC",
+        `SELECT i.*,m.name AS writer,p.assignee,p.campaign,
+          to_char(p.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD"T"HH24:MI') AS due
+          FROM items i JOIN members m ON m.id=i.author
+          LEFT JOIN post_plans p ON p.item=i.id ORDER BY updated DESC`,
       )
     ).rows;
     const events = (
@@ -273,7 +296,13 @@ export async function GET(req: NextRequest) {
       await c.query(`SELECT l.*, to_char(l.document_date,'YYYY-MM-DD') AS document_date, m.name AS editor
       FROM station_log l JOIN members m ON m.id=l.actor ORDER BY l.updated DESC, l.revision DESC`)
     ).rows;
+    const campaigns = (
+      await c.query(`SELECT id,name,goal,revision,
+        to_char(starts,'YYYY-MM-DD') AS starts,to_char(ends,'YYYY-MM-DD') AS ends
+        FROM campaigns ORDER BY starts DESC,id DESC`)
+    ).rows;
     return json({
+      campaigns,
       me,
       members,
       items,
@@ -522,6 +551,51 @@ export async function POST(req: NextRequest) {
       return json({ message: "Access updated for " + target.name + "." });
     }
     if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
+    if (action === "addCampaign" || action === "editCampaign") {
+      if (!["Admin", "Reviewer"].includes(me.role))
+        throw new Problem(
+          "Only admins and reviewers can manage campaigns.",
+          403,
+        );
+      const f = campaignFields.parse(input);
+      if (f.ends < f.starts)
+        throw new Problem("End date must be on or after the start date.");
+      const values = [f.name, f.goal, f.starts, f.ends];
+      if (action === "addCampaign") {
+        await c.query(
+          "INSERT INTO campaigns(name,goal,starts,ends) VALUES($1,$2,$3,$4)",
+          values,
+        );
+      } else {
+        const id = integer.parse(input.id);
+        const locked = await c.query(
+          "SELECT 1 FROM campaigns WHERE id=$1 AND revision=$2 FOR UPDATE",
+          [id, integer.parse(input.revision)],
+        );
+        if (!locked.rowCount)
+          throw new Problem("Campaign changed. Refresh before editing.", 409);
+        const outside = await c.query(
+          `SELECT 1 FROM post_plans WHERE campaign=$1 AND
+          (due AT TIME ZONE 'Asia/Kolkata')::date NOT BETWEEN $2::date AND $3::date LIMIT 1`,
+          [id, f.starts, f.ends],
+        );
+        if (outside.rowCount)
+          throw new Problem(
+            "Keep all planned and shared posts inside the campaign dates.",
+            409,
+          );
+        await c.query(
+          "UPDATE campaigns SET name=$1,goal=$2,starts=$3,ends=$4,revision=revision+1 WHERE id=$5",
+          [...values, id],
+        );
+      }
+      await c.query("INSERT INTO events(actor,action) VALUES ($1,$2)", [
+        me.id,
+        (action === "addCampaign" ? "created campaign " : "edited campaign ") +
+          f.name,
+      ]);
+      return json({ calendarSaved: true });
+    }
     if (action === "deleteStation") {
       if (me.role !== "Admin")
         throw new Problem("Only admins can delete stations.", 403);
@@ -701,7 +775,7 @@ export async function POST(req: NextRequest) {
       }
       const id = integer.parse(input.id);
       const saved = await c.query(
-        "UPDATE items SET kind=$1,platform=$2,station=$3,title=$4,category=$5,body=$6,incoming=$7,source=$8,revision=revision+1,updated=now(),state='Draft' WHERE author=$9 AND id=$10 AND revision=$11 AND state IN ('Draft','Changes')",
+        "UPDATE items SET kind=$1,platform=$2,station=$3,title=$4,category=$5,body=$6,incoming=$7,source=$8,revision=revision+1,updated=now(),state='Draft' WHERE author=$9 AND id=$10 AND revision=$11 AND kind=$1 AND state IN ('Draft','Changes')",
         [...values, id, integer.parse(input.revision)],
       );
       if (!saved.rowCount)
@@ -718,6 +792,59 @@ export async function POST(req: NextRequest) {
     if (!row || row.revision !== input.revision)
       throw new Problem("This item has changed. Refresh the workspace.", 409);
     const reviewer = ["Admin", "Reviewer"].includes(me.role);
+    if (action === "planPost" || action === "unplanPost") {
+      if (row.kind !== "Post" || row.state === "Shared")
+        throw new Problem("Only unshared posts can be planned.", 409);
+      const previous = (
+        await c.query("SELECT assignee FROM post_plans WHERE item=$1", [id])
+      ).rows[0];
+      if (
+        !reviewer &&
+        (me.id !== row.author || (previous && previous.assignee !== me.id))
+      )
+        throw new Problem("You cannot change this plan.", 403);
+      let label = "removed the posting plan";
+      if (action === "unplanPost") {
+        if (!previous) throw new Problem("This post is not planned.", 409);
+        await c.query("DELETE FROM post_plans WHERE item=$1", [id]);
+      } else {
+        const f = planFields.parse(input);
+        if (!reviewer && f.assignee !== me.id)
+          throw new Problem(
+            "Only admins and reviewers can assign teammates.",
+            403,
+          );
+        const member = (
+          await c.query(
+            "SELECT name FROM members WHERE id=$1 AND active AND role <> 'Viewer' FOR KEY SHARE",
+            [f.assignee],
+          )
+        ).rows[0];
+        if (!member)
+          throw new Problem("Select an active team member with write access.");
+        if (f.campaign !== null) {
+          const valid = await c.query(
+            "SELECT 1 FROM campaigns WHERE id=$1 AND $2::date BETWEEN starts AND ends FOR SHARE",
+            [f.campaign, f.day],
+          );
+          if (!valid.rowCount)
+            throw new Problem("Choose a date inside the campaign period.");
+        }
+        await c.query(
+          `INSERT INTO post_plans(item,due,assignee,campaign) VALUES($1,$2::timestamp AT TIME ZONE 'Asia/Kolkata',$3,$4)
+          ON CONFLICT (item) DO UPDATE SET due=excluded.due,assignee=excluded.assignee,campaign=excluded.campaign`,
+          [id, f.day + " " + f.time, f.assignee, f.campaign],
+        );
+        label = "planned for " + f.day + " " + f.time + " IST · " + member.name;
+      }
+      await c.query("UPDATE items SET revision=revision+1 WHERE id=$1", [id]);
+      await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
+        me.id,
+        id,
+        label,
+      ]);
+      return json({ calendarSaved: true });
+    }
     let state = "",
       note = "",
       link = "";

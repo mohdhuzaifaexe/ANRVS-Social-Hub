@@ -16,6 +16,7 @@ import {
   Share2,
   CheckCircle2,
 } from "lucide-react";
+import { reminder } from "../lib/calendar";
 import { type Draft, type Item, type Desk } from "../lib/desk";
 
 export function Mark({ logo }: { logo: string }) {
@@ -206,18 +207,23 @@ export function Preview({ draft: d, logo }: { draft: Draft; logo: string }) {
   );
 }
 export function Notifications({
+  now,
   desk,
   select,
 }: {
   desk: Desk;
+  now: number;
   select: (i: Item) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { me, items } = desk;
-  const tasks = items.filter((i) =>
-    i.author === me.id
-      ? ["Changes", "Approved"].includes(i.state)
-      : i.state === "In review" && ["Admin", "Reviewer"].includes(me.role),
+  const alertFor = (i: Item) => (i.assignee === me.id ? reminder(i, now) : "");
+  const tasks = items.filter(
+    (i) =>
+      alertFor(i) ||
+      (i.author === me.id
+        ? ["Changes", "Approved"].includes(i.state)
+        : i.state === "In review" && ["Admin", "Reviewer"].includes(me.role)),
   );
   return (
     <>
@@ -255,11 +261,17 @@ export function Notifications({
             <span className="subject">
               {i.title}
               <small>
-                {i.state === "Changes"
-                  ? "Revise your draft"
-                  : i.state === "Approved"
-                    ? "Ready to share"
-                    : "Review requested"}{" "}
+                {alertFor(i)
+                  ? alertFor(i) +
+                    " · " +
+                    i.due?.replace("T", " ") +
+                    " IST · " +
+                    i.state
+                  : i.state === "Changes"
+                    ? "Revise your draft"
+                    : i.state === "Approved"
+                      ? "Ready to share"
+                      : "Review requested"}{" "}
                 · {i.writer} ·{" "}
                 {desk.directory.find((s) => s.station === i.station)?.name ??
                   i.station}

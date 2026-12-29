@@ -55,7 +55,18 @@ export type Draft = {
   category: string;
   source: string;
 };
+export type Campaign = {
+  id: number;
+  name: string;
+  goal: string;
+  starts: string;
+  ends: string;
+  revision: number;
+};
 export type Item = Draft & {
+  due: string | null;
+  assignee: number | null;
+  campaign: number | null;
   id: number;
   revision: number;
   state: string;
@@ -96,6 +107,7 @@ export type Entry = {
   document_date: string | null;
 };
 export type Desk = {
+  campaigns: Campaign[];
   directory: Station[];
   log: Entry[];
   hasRecovery: boolean;

@@ -8,10 +8,12 @@ import {
   Loading,
   useAppearance,
 } from "./workspace";
+import { Calendar, PlanDialog, PlanSummary, type Planner } from "./calendar";
 import { Stations } from "./stations";
 import { Team } from "./team";
 import {
   TrainFront,
+  CalendarDays,
   PanelLeftClose,
   PanelLeftOpen,
   Sun,
@@ -63,6 +65,7 @@ const pages = [
   "Team",
   "Activity",
   "Stations",
+  "Calendar",
 ];
 const icons = [
   LayoutDashboard,
@@ -72,6 +75,7 @@ const icons = [
   Users,
   History,
   TrainFront,
+  CalendarDays,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
 const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
@@ -134,6 +138,22 @@ export default function Home() {
     const t = setTimeout(() => setToast(""), 3000);
     return () => clearTimeout(t);
   }, [toast]);
+  const [planner, setPlanner] = useState<Planner | null>(null);
+  const [focus, setFocus] = useState<{ day: string } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  function showPlan(p: Planner) {
+    setError("");
+    setPlanner(p);
+  }
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = setInterval(tick, 30000);
+    window.addEventListener("focus", tick);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
+  }, []);
   const [today, setToday] = useState("");
   useEffect(() => {
     const update = () =>
@@ -179,6 +199,7 @@ export default function Home() {
     [copied, setCopied] = useState(false),
     [chosen, choose] = useState("");
   function close() {
+    setPlanner(null);
     setDraft(null);
     setItem(null);
     setError("");
@@ -191,6 +212,7 @@ export default function Home() {
     setAdvanced(false);
     setToast("");
     setPage(i);
+    setFocus(null);
     setFilter(f);
     setStation("");
     setMenu(false);
@@ -253,8 +275,14 @@ export default function Home() {
       const d = await load();
       close();
       if (!d) return;
+      if (data?.action === "planPost" && page === 7)
+        setFocus({ day: String(data.day) });
       if (result?.message) setNotice(result.message);
       const confirmations: Record<string, string> = {
+        planPost: "Post planned",
+        unplanPost: "Plan removed",
+        addCampaign: "Campaign created",
+        editCampaign: "Campaign updated",
         addStation: "Station added",
         editStation: "Station updated",
         deleteStation: "Station deleted",
@@ -640,7 +668,7 @@ export default function Home() {
           >
             {dark ? <Sun /> : <Moon />}
           </button>
-          <Notifications desk={desk} select={setItem} />
+          <Notifications desk={desk} select={setItem} now={now} />
 
           <button
             className="refresh tool"
@@ -650,7 +678,7 @@ export default function Home() {
           >
             <RefreshCw />
           </button>
-          {write && page !== 4 && page !== 6 && (
+          {write && page !== 4 && page !== 6 && page !== 7 && (
             <button
               className="primary"
               aria-label={page === 2 ? "New reply" : "New post"}
@@ -889,6 +917,17 @@ export default function Home() {
               </section>
             )}
           </div>
+        ) : page === 7 ? (
+          <Calendar
+            desk={desk}
+            now={now}
+            focus={focus}
+            show={showPlan}
+            select={setItem}
+            create={(station, platform) =>
+              setDraft({ ...blank(), station, platform })
+            }
+          />
         ) : page === 6 ? (
           <Stations
             desk={desk}
@@ -926,6 +965,19 @@ export default function Home() {
           here. All times in IST.
         </p>
       </main>
+      {planner && (
+        <PlanDialog
+          model={planner}
+          desk={desk}
+          save={act}
+          busy={busy}
+          error={error}
+          close={() => {
+            setPlanner(null);
+            setError("");
+          }}
+        />
+      )}
       {open && (
         <div className="overlay">
           <section
@@ -1118,6 +1170,12 @@ export default function Home() {
                       Source · {new URL(item.source).hostname} ↗
                     </a>
                   )}
+                  <PlanSummary
+                    desk={desk}
+                    item={item}
+                    now={now}
+                    show={showPlan}
+                  />
                   {item.note && <p>Reviewer feedback — {item.note}</p>}
                   {edit && (
                     <div className="row">
