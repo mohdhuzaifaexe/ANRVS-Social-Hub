@@ -185,6 +185,30 @@
 .station-form input[name="code"] {
   text-transform: uppercase;
 }
+.station-removal {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.station-removal small {
+  flex: 1 1 170px;
+}
+.station-removal button {
+  color: #b42330;
+  border-color: currentColor;
+}
+[data-theme="night"] .station-removal button {
+  color: #ff9da6;
+}
+.station-removal button:hover:enabled {
+  background: #e7435014;
+}
+.station-removal button:disabled {
+  cursor: not-allowed;
+}
 @media (max-width: 1100px) and (min-width: 901px) {
   .stations {
     grid-template-columns: 240px minmax(0, 1fr);

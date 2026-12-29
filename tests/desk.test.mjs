@@ -7,6 +7,7 @@ import {
   stations,
   changeStation,
   topicDraft,
+  isBuiltInStation,
 } from "../lib/desk.ts";
 
 test("six distinct station ideas and editable platform variants", () => {
@@ -97,4 +98,10 @@ test("record suggestion asks for feedback without copying private notes or appro
   assert.equal(d.station, "TD-key");
   assert.match(d.body, /टांडा/);
   assert.doesNotMatch(JSON.stringify(d), /private|sanctioned/i);
+});
+
+test("station deletion protection follows the permanent key, not the display label", () => {
+  assert.equal(isBuiltInStation("Tanda"), true);
+  assert.equal(isBuiltInStation("Akbarpur Junction"), true);
+  assert.equal(isBuiltInStation("custom-station-key"), false);
 });

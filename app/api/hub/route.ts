@@ -13,6 +13,8 @@ import {
   kinds,
   stages,
   evidenceTypes,
+  isBuiltInStation,
+  stations,
   type Member,
 } from "../../../lib/desk";
 
@@ -95,7 +97,9 @@ const logFields = z.object({
 });
 async function stationName(c: PoolClient, key: string) {
   const row = (
-    await c.query("SELECT name FROM stations WHERE station=$1", [key])
+    await c.query("SELECT name FROM stations WHERE station=$1 FOR KEY SHARE", [
+      key,
+    ])
   ).rows[0];
   if (!row) throw new Problem("Unknown station. Refresh and try again.");
   return row.name as string;
@@ -518,6 +522,41 @@ export async function POST(req: NextRequest) {
       return json({ message: "Access updated for " + target.name + "." });
     }
     if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
+    if (action === "deleteStation") {
+      if (me.role !== "Admin")
+        throw new Problem("Only admins can delete stations.", 403);
+      const key = z.string().min(1).max(80).parse(input.station);
+      const revision = integer.parse(input.revision);
+      if (isBuiltInStation(key))
+        throw new Problem("Built-in stations cannot be deleted.", 409);
+
+      // The existing foreign keys protect all posts, replies and log revisions,
+      // even if a teammate has saved work since the confirmation was opened.
+      const removed = await c
+        .query(
+          "DELETE FROM stations WHERE station=$1 AND revision=$2 RETURNING name,code",
+          [key, revision],
+        )
+        .catch((error: { code?: string }) => {
+          if (error.code === "23503")
+            throw new Problem(
+              "This station has linked posts, replies or records. Nothing was deleted. Refresh to see the latest work.",
+              409,
+            );
+          throw error;
+        });
+      if (!removed.rowCount)
+        throw new Problem(
+          "Station changed or was deleted. Refresh the directory.",
+          409,
+        );
+      const { name, code } = removed.rows[0];
+      await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [
+        me.id,
+        "deleted station " + name + " (" + code + ")",
+      ]);
+      return json({ stationKey: stations[0] });
+    }
     if (action === "addStation" || action === "editStation") {
       if (me.role !== "Admin")
         throw new Problem("Only admins can manage stations.", 403);

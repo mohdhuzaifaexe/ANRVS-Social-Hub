@@ -177,7 +177,7 @@ export default function Home() {
   const [inviteId, setInviteId] = useState(0);
   const [code, setCode] = useState(""),
     [copied, setCopied] = useState(false),
-    [chosen, choose] = useState<number | null>(null);
+    [chosen, choose] = useState("");
   function close() {
     setDraft(null);
     setItem(null);
@@ -200,10 +200,15 @@ export default function Home() {
     window.scrollTo(0, 0);
   }
   async function load() {
-    const d = await request();
+    const d = (await request()) as Desk | null;
     if (!d) go(0);
+    else {
+      const keys = new Set(d.directory.map((s) => s.station));
+      setStation((key) => (keys.has(key) ? key : ""));
+      choose((key) => (keys.has(key) ? key : ""));
+    }
     setDesk(d);
-    return d as Desk | null;
+    return d;
   }
   useEffect(() => {
     load()
@@ -252,6 +257,7 @@ export default function Home() {
       const confirmations: Record<string, string> = {
         addStation: "Station added",
         editStation: "Station updated",
+        deleteStation: "Station deleted",
         addTopic: "Record added",
         editTopic: "Update saved",
         create: "Draft saved",
@@ -474,8 +480,11 @@ export default function Home() {
   ));
   const write = me.role !== "Viewer",
     review = ["Reviewer", "Admin"].includes(me.role);
+  const selected = stations.indexOf(chosen);
   const next =
-    chosen ?? stations.map((_, i) => i).sort((a, b) => last(a) - last(b))[0];
+    selected >= 0
+      ? selected
+      : stations.map((_, i) => i).sort((a, b) => last(a) - last(b))[0];
   function last(i: number) {
     return (
       Date.parse(
@@ -675,7 +684,9 @@ export default function Home() {
                   )}
                   <button
                     className="ghost"
-                    onClick={() => choose((next + 1) % stations.length)}
+                    onClick={() =>
+                      choose(stations[(next + 1) % stations.length])
+                    }
                   >
                     Next station <ChevronRight />
                   </button>

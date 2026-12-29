@@ -6,6 +6,10 @@ export const stations = [
   "Katehari",
   "Jafarganj",
 ] as const;
+// Setup restores these six permanent keys on each start. Display names and codes can change.
+export function isBuiltInStation(key: string) {
+  return stations.some((station) => station === key);
+}
 export const ideas = [
   [
     "Passenger service to Tanda",

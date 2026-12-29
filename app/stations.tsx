@@ -9,10 +9,12 @@ import {
   Plus,
   Search,
   TrainFront,
+  Trash2,
   X,
 } from "lucide-react";
 import {
   evidenceTypes,
+  isBuiltInStation,
   idea,
   kinds,
   promptFor,
@@ -118,6 +120,35 @@ export function Stations({
   );
   const station = editor?.type === "station" ? editor.row : undefined;
   const entry = editor?.type === "topic" ? editor.row : undefined;
+  const deleteBlock =
+    station && isBuiltInStation(station.station)
+      ? "Built-in stations cannot be deleted."
+      : history.length || records.length
+        ? "This station has linked posts, replies or records and cannot be deleted."
+        : "";
+  async function removeStation() {
+    if (!admin || !station || busy || deleteBlock) return;
+    if (
+      !window.confirm(
+        "Permanently delete " +
+          station.name +
+          " (" +
+          station.code +
+          ") from the team directory? This cannot be undone.",
+      )
+    )
+      return;
+    const result = await save({
+      action: "deleteStation",
+      station: station.station,
+      revision: station.revision,
+    });
+    if (result) {
+      dialog.current?.close();
+      setSearch("");
+      choose(result);
+    }
+  }
   function show(mode: Editor) {
     clearError();
     setEditor(mode);
@@ -541,6 +572,22 @@ export function Stations({
                   ? "Save station"
                   : "Save record"}
             </button>
+            {admin && station && (
+              <div className="station-removal">
+                <small id="delete-station-hint">
+                  {deleteBlock ||
+                    "Permanently removes this station for the whole team."}
+                </small>
+                <button
+                  type="button"
+                  disabled={busy || !!deleteBlock}
+                  aria-describedby="delete-station-hint"
+                  onClick={removeStation}
+                >
+                  <Trash2 /> Delete station
+                </button>
+              </div>
+            )}
           </form>
         )}
       </dialog>

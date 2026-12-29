@@ -194,6 +194,99 @@ test(
         }
       },
     );
+    await t.test(
+      "only admins can remove empty custom stations at the current revision",
+      async () => {
+        const remove = (key, revision = 1) => ({
+          action: "deleteStation",
+          station: key,
+          revision,
+        });
+        const createTemp = async () => {
+          const input = {
+            ...sample,
+            code:
+              "D" +
+              random()
+                .replace(/[^a-zA-Z0-9]/g, "")
+                .slice(0, 7),
+            name: "Temporary " + random().slice(0, 10),
+          };
+          const { stationKey } = await call(admin, input);
+          return { input, key: stationKey };
+        };
+        const temp = await createTemp();
+        for (const cookie of [viewer, creator, reviewer])
+          await call(cookie, remove(temp.key), 403);
+        for (const key of [
+          "Tanda",
+          "Akbarpur Junction",
+          "Surapur",
+          "Jafarganj",
+          "Katehari",
+          "Malipur",
+        ]) {
+          const denied = await call(admin, remove(key), 409);
+          assert.match(denied.error, /Built-in/);
+        }
+        await call(admin, {
+          ...temp.input,
+          action: "editStation",
+          name: temp.input.name + " Road",
+          station: temp.key,
+          revision: 1,
+        });
+        await call(admin, remove(temp.key), 409);
+        await call(admin, remove(temp.key, 2));
+        await call(admin, remove(temp.key, 2), 409);
+        const after = await call(viewer);
+        assert.equal(
+          after.directory.some((s) => s.station === temp.key),
+          false,
+        );
+        assert.ok(
+          after.events.some((e) =>
+            e.action.includes("deleted station " + temp.input.name + " Road"),
+          ),
+        );
+        await call(
+          creator,
+          { action: "create", draft: { ...draft, station: temp.key } },
+          400,
+        );
+        const reused = await call(admin, temp.input);
+        assert.notEqual(reused.stationKey, temp.key);
+        await call(admin, remove(reused.stationKey));
+
+        for (const kind of ["Post", "Reply", "Issue"]) {
+          const { key } = await createTemp();
+          if (kind === "Issue")
+            await call(creator, {
+              action: "addTopic",
+              kind,
+              station: key,
+              title: "Check",
+              notes: "Preserve me",
+              status: "Reported",
+              evidence: "None",
+              source: "",
+              reference: "",
+              document_date: null,
+            });
+          else
+            await call(creator, {
+              action: "create",
+              draft: { ...draft, kind, station: key },
+            });
+          const denied = await call(admin, remove(key), 409);
+          assert.match(denied.error, /linked/);
+          const snapshot = await call(viewer);
+          assert.ok(snapshot.directory.some((s) => s.station === key));
+          const list = kind === "Issue" ? snapshot.log : snapshot.items;
+          assert.ok(list.some((row) => row.station === key && row.kind === kind));
+        }
+      },
+    );
     const { id } = await call(admin, { action: "create", draft });
     const action = (action, revision, extra = {}) => ({
       action,

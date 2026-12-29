@@ -127,3 +127,9 @@ Stop the app, apply the patch to the ANRVS-005 checkout, then start it with `.\S
 - **Posts & replies** opens existing work for the selected station. Use Refresh to pick up changes from colleagues. The pilot loads all records and revisions on each refresh.
 
 Initial codes are editable directory data. Reference material includes the [Indian Railways station list](https://indianrailways.gov.in/Railway_station_zone-category_wise_list.pdf) and [Northern Railway distance tables](https://www.yumpu.com/id/document/view/37565713/northern-railway-indian-railways). A directory entry does not establish that passenger services operate there.
+
+## ANRVS-006A • Delete a temporary station
+
+As Admin, open **Stations → select the station → Edit station → Delete station**. Verify the saved name and code before confirming. Cancel leaves the station untouched. Deletion is permanent for the whole team and is logged in Activity. The name and code can be used again.
+
+The six built-in stations and any station with saved posts, replies or station records are protected. The API checks permissions and revision, and PostgreSQL prevents deletion if linked work was saved in the meantime. If the station changed, refresh and review it before trying again. No database migration is required.
