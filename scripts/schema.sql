@@ -98,3 +98,23 @@ CREATE TABLE IF NOT EXISTS post_plans (
  due timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS post_plans_campaign ON post_plans(campaign, due);
+
+-- ANRVS-008. Image data stays in the private project DB. No public uploads folder.
+CREATE TABLE IF NOT EXISTS media (
+ id serial PRIMARY KEY,
+ station text REFERENCES stations(station),
+ uploader integer NOT NULL REFERENCES members,
+ filename text NOT NULL, caption text NOT NULL, alt text NOT NULL,
+ format text NOT NULL CHECK(format IN ('jpeg','png','webp')),
+ width integer NOT NULL, height integer NOT NULL, bytes integer NOT NULL,
+ uploaded timestamptz NOT NULL DEFAULT now(), revision integer NOT NULL DEFAULT 1,
+ original_hash text NOT NULL UNIQUE, image_hash text NOT NULL UNIQUE,
+ image bytea NOT NULL, thumbnail bytea NOT NULL
+);
+CREATE TABLE IF NOT EXISTS item_media (
+ item integer NOT NULL REFERENCES items,
+ media_id integer NOT NULL REFERENCES media,
+ position smallint NOT NULL CHECK(position BETWEEN 1 AND 4),
+ PRIMARY KEY(item,position), UNIQUE(item,media_id)
+);
+CREATE INDEX IF NOT EXISTS item_media_by_image ON item_media(media_id);

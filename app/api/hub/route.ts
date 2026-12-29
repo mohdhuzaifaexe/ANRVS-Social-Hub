@@ -2,6 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import {
+  assetId,
+  MediaError,
+  readImage,
+  upload,
+  changeImage,
+  setImages,
+} from "../../../lib/media-store";
+import {
   digest,
   random,
   hashPassword,
@@ -54,6 +62,7 @@ const url = z
     "Use an HTTPS link without credentials.",
   );
 const draft = z.object({
+  images: z.array(assetId).max(4).optional(),
   kind: z.enum(["Post", "Reply"]),
   platform: z.enum(platforms),
   station: z.string().min(1).max(80),
@@ -172,7 +181,8 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     return response;
   } catch (e) {
     await c?.query("ROLLBACK").catch(() => {});
-    if (e instanceof Problem) return json({ error: e.message }, e.status);
+    if (e instanceof Problem || e instanceof MediaError)
+      return json({ error: e.message }, e.status);
     if (e instanceof z.ZodError)
       return json(
         {
@@ -250,6 +260,12 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
+    if (req.nextUrl.searchParams.has("image"))
+      return readImage(c, req.nextUrl.searchParams);
+    const media = (
+      await c.query(`SELECT a.id,a.station,a.uploader,a.filename,a.caption,a.alt,a.format,a.width,a.height,a.bytes,a.uploaded,a.revision,m.name AS writer
+      FROM media a JOIN members m ON m.id=a.uploader ORDER BY a.id DESC`)
+    ).rows;
     const members = (
       await c.query(
         `SELECT id,name,role,active,access_version,
@@ -263,6 +279,7 @@ export async function GET(req: NextRequest) {
     const items = (
       await c.query(
         `SELECT i.*,m.name AS writer,p.assignee,p.campaign,
+          ARRAY(SELECT media_id FROM item_media WHERE item=i.id ORDER BY position) AS images,
           to_char(p.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD"T"HH24:MI') AS due
           FROM items i JOIN members m ON m.id=i.author
           LEFT JOIN post_plans p ON p.item=i.id ORDER BY updated DESC`,
@@ -303,6 +320,7 @@ export async function GET(req: NextRequest) {
     ).rows;
     return json({
       campaigns,
+      media,
       me,
       members,
       items,
@@ -317,9 +335,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   if (
     req.headers.get("origin") !==
-      req.nextUrl.protocol + "//" + req.headers.get("host") ||
-    req.headers.get("content-type")?.split(";")[0] !== "application/json"
+    req.nextUrl.protocol + "//" + req.headers.get("host")
   )
+    return json({ error: "Use this workspace from its own address." }, 403);
+  const format = req.headers.get("content-type")?.split(";")[0];
+  if (format === "multipart/form-data")
+    return db(async (c) => upload(c, req, await current(req, c)));
+  if (format !== "application/json")
     return json({ error: "Use this workspace from its own address." }, 403);
   if (Number(req.headers.get("content-length")) > 65536)
     return json({ error: "Request too large." }, 413);
@@ -551,6 +573,8 @@ export async function POST(req: NextRequest) {
       return json({ message: "Access updated for " + target.name + "." });
     }
     if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
+    if (action === "editImage" || action === "deleteImage")
+      return changeImage(c, me, input);
     if (action === "addCampaign" || action === "editCampaign") {
       if (!["Admin", "Reviewer"].includes(me.role))
         throw new Problem(
@@ -614,7 +638,7 @@ export async function POST(req: NextRequest) {
         .catch((error: { code?: string }) => {
           if (error.code === "23503")
             throw new Problem(
-              "This station has linked posts, replies or records. Nothing was deleted. Refresh to see the latest work.",
+              "This station has linked posts, replies, records or images. Nothing was deleted. Refresh to see the latest work.",
               409,
             );
           throw error;
@@ -771,6 +795,8 @@ export async function POST(req: NextRequest) {
             values,
           )
         ).rows[0].id;
+        if (d.images?.length)
+          await setImages(c, id, d.kind, d.station, d.images);
         return record(id, "drafted a " + d.kind.toLowerCase());
       }
       const id = integer.parse(input.id);
@@ -783,6 +809,12 @@ export async function POST(req: NextRequest) {
           "Only the writer may edit a current draft or returned item. Refresh to check.",
           409,
         );
+      if (d.images !== undefined)
+        await setImages(c, id, d.kind, d.station, d.images);
+      else if (
+        (await c.query("SELECT 1 FROM item_media WHERE item=$1", [id])).rowCount
+      )
+        throw new Problem("Refresh the editor to review attached images.", 409);
       return record(id, "edited a draft");
     }
     const id = integer.parse(input.id);

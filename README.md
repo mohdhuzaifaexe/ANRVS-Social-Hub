@@ -104,7 +104,7 @@ If setup reports a connection error, check the PostgreSQL service, local port an
 
 ## Scope
 
-This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and there is no permanent media store. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, scheduling, live analytics or connected AI.
+This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and image data is stored in PostgreSQL. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, automated publishing, live analytics or connected AI.
 
 ## ANRVS-005 • Editorial dashboard
 
@@ -132,7 +132,7 @@ Initial codes are editable directory data. Reference material includes the [Indi
 
 As Admin, open **Stations → select the station → Edit station → Delete station**. Verify the saved name and code before confirming. Cancel leaves the station untouched. Deletion is permanent for the whole team and is logged in Activity. The name and code can be used again.
 
-The six built-in stations and any station with saved posts, replies or station records are protected. The API checks permissions and revision, and PostgreSQL prevents deletion if linked work was saved in the meantime. If the station changed, refresh and review it before trying again. No database migration is required.
+The six built-in stations and any station with saved posts, replies, station records or images are protected. The API checks permissions and revision, and PostgreSQL prevents deletion if linked work was saved in the meantime. If the station changed, refresh and review it before trying again. No database migration is required.
 
 ## ANRVS-007 • Calendar and campaigns
 
@@ -146,3 +146,15 @@ Start with the ANRVS-006A checkout. Back up important data before updating, appl
 6. After an approved post has been published manually, record its public platform link. Campaign progress counts shared posts against all posts attached to the campaign, independent of calendar filters. Shared plans remain in the history. Shortening a campaign cannot exclude a linked post.
 
 The calendar uses Monday-based weeks and IST even when the computer uses a different time zone. Plans store the intended publishing time, not proof of the actual publication time.
+
+## ANRVS-008 • Media library
+
+Apply to ANRVS-007. Back up important data with the private database stopped. The app now depends directly on sharp 0.35.6, already in the Next.js lockfile. Check it with `node -p "require('sharp').versions.sharp"`. If the native package is missing, use `npm ci --include=optional` on the target computer. Restart with `.\START.cmd` or run `npm run setup` for a separately configured development database.
+
+- Open **Media library** to upload one still JPEG, PNG or WebP at a time. Drop a file onto the library or choose **Upload image**. Select a station or General for reuse across stations. Describe the image in Alt text. The optional library caption is separate from the post text.
+- The server decodes, orients, resizes and re-encodes the image in the same format without carrying over EXIF metadata. Input and processed files must fit within 10 MiB each. Input is limited to 32 megapixels. The maximum stored edge is 3,200 pixels. JPEG and WebP are lossy. The download is the processed copy. Keep your originals elsewhere. Duplicate checks compare file bytes and processed output, not visual similarity.
+- Search names, captions, alt text, station names or uploader names. Filter by station, uploader and usage. Open a thumbnail to view or download it, see the uploader and IST upload time, or start a post with **Use in post**.
+- In **New post → Add image**, pick a library image or upload directly without closing your draft. A post supports up to four distinct images from General or its own station. Move or detach images before saving. Replies remain text-only. Changing a station prompts before detaching incompatible images. Uploads persist even when the draft is discarded.
+- All signed-in teammates can view and download. Admins, reviewers and creators can upload. Uploaders with write access and admins may edit unused metadata. Only admins may permanently delete an unused image. Saved attachments protect the image and its metadata, even on drafts. Save a draft after detaching to release its reference. Stations with assigned images cannot be deleted.
+- Reviewers see the attachments in order. After approval, download and attach them manually, copy the approved wording and supply the alt text on the destination platform. The hub does not publish automatically.
+- The media and item_media tables are part of the private PostgreSQL database. Both image copies and thumbnails are included in database backups. The Windows launcher keeps them on this computer. An external DATABASE_URL stores images on that database server. Watch disk usage and keep backups private. No upload goes into public/ or Git. Activity shows recent team actions including uploads, edits and deletion.

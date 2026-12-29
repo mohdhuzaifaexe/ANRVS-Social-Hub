@@ -45,7 +45,23 @@ export type Member = {
   name: string;
   role: "Admin" | "Creator" | "Reviewer" | "Viewer";
 };
+export type Media = {
+  id: number;
+  station: string | null;
+  uploader: number;
+  writer: string;
+  filename: string;
+  caption: string;
+  alt: string;
+  format: "jpeg" | "png" | "webp";
+  width: number;
+  height: number;
+  bytes: number;
+  uploaded: string;
+  revision: number;
+};
 export type Draft = {
+  images?: number[];
   title: string;
   station: string;
   platform: string;
@@ -107,6 +123,7 @@ export type Entry = {
   document_date: string | null;
 };
 export type Desk = {
+  media: Media[];
   campaigns: Campaign[];
   directory: Station[];
   log: Entry[];
@@ -185,6 +202,7 @@ export function changeStation(
   const from = keys.findIndex((name) => name === draft.station);
   const to = keys.findIndex((name) => name === station);
   if (draft.station === station) return draft;
+  if (draft.images?.length) return null;
   if (draft.kind === "Post" && from >= 0 && to >= 0) {
     const original = idea(from, draft.platform, directory);
     if (

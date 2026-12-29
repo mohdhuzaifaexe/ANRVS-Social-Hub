@@ -43,6 +43,9 @@ const files = [
   "app/calendar.tsx",
   "app/calendar.css",
   "lib/calendar.ts",
+  "lib/media-store.ts",
+  "app/media.css",
+  "app/media.tsx",
   "app/stations.tsx",
   "app/stations.css",
   "app/workspace.tsx",
@@ -213,6 +216,7 @@ async function main() {
   if (!setupOnly) await available(3000);
   if (
     !existsSync(join(root, "node_modules", "next", "dist", "bin", "next")) ||
+    !existsSync(join(root,"node_modules","sharp","package.json")) ||
     !existsSync(join(root, "node_modules", ".package-lock.json"))
   ) {
     console.log(

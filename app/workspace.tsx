@@ -17,7 +17,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { reminder } from "../lib/calendar";
-import { type Draft, type Item, type Desk } from "../lib/desk";
+import { type Media, type Draft, type Item, type Desk } from "../lib/desk";
 
 export function Mark({ logo }: { logo: string }) {
   return (
@@ -137,7 +137,15 @@ export function Branding({
     </section>
   );
 }
-export function Preview({ draft: d, logo }: { draft: Draft; logo: string }) {
+export function Preview({
+  draft: d,
+  logo,
+  images,
+}: {
+  draft: Draft;
+  logo: string;
+  images: Media[];
+}) {
   const ig = d.platform === "Instagram" && d.kind === "Post";
   const fb = d.platform === "Facebook";
   return (
@@ -159,10 +167,21 @@ export function Preview({ draft: d, logo }: { draft: Draft; logo: string }) {
             </small>
           </div>
         </div>
-        {ig && (
+        {images.length > 0 && (
+          <div className="image-mosaic">
+            {images.map((m) => (
+              <img
+                key={m.id}
+                alt={m.alt}
+                src={"/api/hub?image=" + m.id + "&size=thumb"}
+              />
+            ))}
+          </div>
+        )}
+        {ig && !images.length && (
           <div className="media-slot">
             <Photo />
-            Add media on Instagram
+            Add an image for Instagram
           </div>
         )}
         {d.kind === "Reply" && (

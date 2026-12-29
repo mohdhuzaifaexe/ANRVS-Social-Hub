@@ -123,8 +123,10 @@ export function Stations({
   const deleteBlock =
     station && isBuiltInStation(station.station)
       ? "Built-in stations cannot be deleted."
-      : history.length || records.length
-        ? "This station has linked posts, replies or records and cannot be deleted."
+      : history.length ||
+          records.length ||
+          desk.media.some((m) => m.station === current.station)
+        ? "This station has linked posts, replies, records or images and cannot be deleted."
         : "";
   async function removeStation() {
     if (!admin || !station || busy || deleteBlock) return;

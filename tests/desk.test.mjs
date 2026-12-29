@@ -145,3 +145,9 @@ test("planning respects content type, author and team roles", () => {
   assert.ok(!canPlan({ role: "Admin" }, { ...i, kind: "Reply" }));
   assert.ok(!canPlan({ role: "Admin" }, { ...i, state: "Shared" }));
 });
+
+test("a template with images is protected when changing stations", () => {
+  const draft = { ...idea(0, "Facebook"), images: [7, 8] };
+  assert.equal(changeStation(draft, "Malipur"), null);
+  assert.deepEqual(changeStation(draft, "Tanda")?.images, [7, 8]);
+});

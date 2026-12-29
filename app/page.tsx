@@ -8,11 +8,13 @@ import {
   Loading,
   useAppearance,
 } from "./workspace";
+import { attached, MediaLibrary, Attachments, PostImages } from "./media";
 import { Calendar, PlanDialog, PlanSummary, type Planner } from "./calendar";
 import { Stations } from "./stations";
 import { Team } from "./team";
 import {
   TrainFront,
+  Images,
   CalendarDays,
   PanelLeftClose,
   PanelLeftOpen,
@@ -66,6 +68,7 @@ const pages = [
   "Activity",
   "Stations",
   "Calendar",
+  "Media library",
 ];
 const icons = [
   LayoutDashboard,
@@ -76,6 +79,7 @@ const icons = [
   History,
   TrainFront,
   CalendarDays,
+  Images,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
 const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
@@ -103,13 +107,15 @@ function tag(s: string) {
 async function request(data?: Record<string, unknown>) {
   const res = await fetch(
     "/api/hub",
-    data
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        }
-      : { cache: "no-store" },
+    data?.form instanceof FormData
+      ? { method: "POST", body: data.form }
+      : data
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(data),
+          }
+        : { cache: "no-store" },
   );
   const value = await res.json();
   if (res.status === 401 && data?.action !== "login" && data?.action !== "join")
@@ -273,6 +279,16 @@ export default function Home() {
         return;
       }
       const d = await load();
+      if (d && result?.mediaId) {
+        setToast(
+          data?.action === "uploadImage"
+            ? "Image uploaded"
+            : data?.action === "editImage"
+              ? "Image details saved"
+              : "Image deleted",
+        );
+        return String(result.mediaId);
+      }
       close();
       if (!d) return;
       if (data?.action === "planPost" && page === 7)
@@ -562,6 +578,13 @@ export default function Home() {
   const change = (action: string, extra = {}) =>
     act({ action, id: item?.id, revision: item?.revision, ...extra });
   const patch = (d: Partial<Draft>) => setDraft({ ...draft!, ...d });
+  const mediaProps = {
+    desk,
+    busy,
+    error,
+    save: act,
+    clear: () => setError(""),
+  };
   const open = !!(item || draft);
   const recent = (
     <>
@@ -678,7 +701,7 @@ export default function Home() {
           >
             <RefreshCw />
           </button>
-          {write && page !== 4 && page !== 6 && page !== 7 && (
+          {write && page !== 4 && page !== 6 && page !== 7 && page !== 8 && (
             <button
               className="primary"
               aria-label={page === 2 ? "New reply" : "New post"}
@@ -917,6 +940,17 @@ export default function Home() {
               </section>
             )}
           </div>
+        ) : page === 8 ? (
+          <MediaLibrary
+            {...mediaProps}
+            create={(id, station) =>
+              setDraft({
+                ...blank(),
+                station: station ?? directory[0].station,
+                images: [id],
+              })
+            }
+          />
         ) : page === 7 ? (
           <Calendar
             desk={desk}
@@ -1020,6 +1054,29 @@ export default function Home() {
                         value={draft.station}
                         onChange={(e) => {
                           const station = e.target.value;
+                          if (
+                            attached(desk, draft.images).some(
+                              (m) => m.station && m.station !== station,
+                            )
+                          ) {
+                            if (
+                              confirm(
+                                "Detach station-specific images and keep the text for " +
+                                  label(station) +
+                                  "? Check the text before saving.",
+                              )
+                            ) {
+                              patch({
+                                station,
+                                images: attached(desk, draft.images)
+                                  .filter(
+                                    (m) => !m.station || m.station === station,
+                                  )
+                                  .map((m) => m.id),
+                              });
+                            }
+                            return;
+                          }
                           const nextDraft = changeStation(
                             draft,
                             station,
@@ -1142,11 +1199,22 @@ export default function Home() {
                       onChange={(e) => patch({ source: e.target.value })}
                     />
                   </label>
+                  {draft.kind === "Post" && (
+                    <Attachments
+                      {...mediaProps}
+                      post={draft}
+                      update={(images) => patch({ images })}
+                    />
+                  )}
                   <button className="primary" disabled={busy}>
                     Save draft
                   </button>
                 </form>
-                <Preview draft={draft} logo={logo} />
+                <Preview
+                  draft={draft}
+                  logo={logo}
+                  images={attached(desk, draft.images)}
+                />
               </div>
             ) : (
               item && (
@@ -1161,6 +1229,7 @@ export default function Home() {
                   <div className="body" dir="auto">
                     {item.body}
                   </div>
+                  <PostImages images={attached(desk, item.images)} />
                   {item.source && (
                     <a
                       href={item.source}

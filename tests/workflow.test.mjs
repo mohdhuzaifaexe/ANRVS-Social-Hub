@@ -1,3 +1,5 @@
+import sharp from "sharp";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { random } from "../lib/password.mjs";
@@ -375,6 +377,160 @@ test(
         await call(admin, { ...unplan, revision: 7 }, 409);
         const reply = await call(creator, { action: "create", draft });
         await call(admin, { ...plan, id: reply.id }, 409);
+      },
+    );
+    await t.test(
+      "private media, validation, duplicate rejection and ordered post attachments",
+      async () => {
+        const create = async (format, colour) =>
+          sharp({
+            create: { width: 860, height: 120, channels: 3, background: colour },
+          })
+            .toFormat(format)
+            .toBuffer();
+        const image = await create("jpeg", "#" + randomBytes(3).toString("hex"));
+        async function upload(
+          cookie,
+          bytes,
+          status = 200,
+          station = "",
+          type = "jpeg",
+          alt = "Tanda platform",
+        ) {
+          const body = new FormData();
+          body.set(
+            "image",
+            new Blob([bytes], { type: "image/" + type }),
+            "टांडा." + type,
+          );
+          body.set("station", station);
+          body.set("alt", alt);
+          body.set("caption", "यात्री सुविधा");
+          const res = await fetch(base + "/api/hub", {
+            method: "POST",
+            headers: { cookie, origin: base },
+            body,
+          });
+          const out = await res.json();
+          assert.equal(res.status, status, out.error);
+          return out.mediaId;
+        }
+        await upload("", image, 401);
+        await upload(viewer, image, 403);
+        await upload(admin, Buffer.from("not an image"), 400);
+        await upload(admin, Buffer.from("<svg></svg>"), 400);
+        await upload(admin, image, 409, "missing");
+        await upload(creator, image, 400, "", "jpeg", " ");
+        const first = await upload(creator, image, 200, "Tanda");
+        await upload(admin, image, 409);
+        const second = await upload(
+          reviewer,
+          await create("png", "#" + randomBytes(3).toString("hex")),
+          200,
+          "",
+          "png",
+        );
+        const third = await upload(
+          admin,
+          await create("webp", "#" + randomBytes(3).toString("hex")),
+          200,
+          "Malipur",
+          "webp",
+        );
+        const library = (await call(viewer)).media;
+        const file = library.find((m) => m.id === first);
+        assert.equal(file.caption, "यात्री सुविधा");
+        assert.equal(file.format, "jpeg");
+        assert.equal(file.image, undefined);
+        assert.equal(file.thumbnail, undefined);
+        assert.equal(file.original_hash, undefined);
+        const get = (cookie, params = "") =>
+          fetch(base + "/api/hub?image=" + first + params, { headers: { cookie } });
+        assert.equal((await get("")).status, 401);
+        const download = await get(viewer, "&download=1");
+        assert.equal(download.status, 200);
+        assert.match(download.headers.get("content-disposition"), /attachment/);
+        assert.equal(download.headers.get("content-type"), "image/jpeg");
+        assert.equal((await download.arrayBuffer()).byteLength, file.bytes);
+        const mini = await get(reviewer, "&size=thumb");
+        assert.equal(mini.headers.get("content-type"), "image/webp");
+        assert.equal(
+          (await sharp(Buffer.from(await mini.arrayBuffer())).metadata()).width,
+          480,
+        );
+        const edit = {
+          action: "editImage",
+          mediaId: first,
+          revision: 1,
+          alt: "नया विवरण",
+          caption: "Tanda",
+          station: "Tanda",
+        };
+        await call(reviewer, edit, 403);
+        await call(creator, edit);
+        await call(creator, edit, 409);
+        const post = {
+          ...draft,
+          kind: "Post",
+          category: "Question",
+          images: [second, first],
+        };
+        await call(
+          creator,
+          { action: "create", draft: { ...post, images: [first, first] } },
+          409,
+        );
+        await call(
+          creator,
+          { action: "create", draft: { ...post, images: [third] } },
+          409,
+        );
+        await call(
+          creator,
+          { action: "create", draft: { ...post, images: Array(5).fill(first) } },
+          400,
+        );
+        await call(
+          creator,
+          { action: "create", draft: { ...draft, images: [first] } },
+          400,
+        );
+        const { id } = await call(creator, { action: "create", draft: post });
+        const saved = async () =>
+          (await call(viewer)).items.find((i) => i.id === id);
+        assert.deepEqual((await saved()).images, [second, first]);
+        const remove = { action: "deleteImage", mediaId: first, revision: 2 };
+        await call(creator, remove, 403);
+        await call(admin, remove, 409);
+        await call(admin, { ...edit, revision: 2 }, 409);
+        await call(
+          creator,
+          { action: "edit", id, revision: 1, draft: { ...post, images: [third] } },
+          409,
+        );
+        assert.deepEqual((await saved()).images, [second, first]);
+        await call(creator, {
+          action: "edit",
+          id,
+          revision: 1,
+          draft: { ...post, images: [second] },
+        });
+        await call(admin, remove);
+        assert.equal((await get(admin)).status, 404);
+        await call(creator, { action: "submit", id, revision: 2 });
+        await call(reviewer, { action: "approve", id, revision: 3 });
+        await call(
+          creator,
+          { action: "edit", id, revision: 4, draft: { ...post, images: [] } },
+          409,
+        );
+        await call(
+          admin,
+          { action: "deleteImage", mediaId: second, revision: 1 },
+          409,
+        );
+        assert.deepEqual((await saved()).images, [second]);
+        await call(admin, { action: "deleteImage", mediaId: third, revision: 1 });
       },
     );
     const { id } = await call(admin, { action: "create", draft });
