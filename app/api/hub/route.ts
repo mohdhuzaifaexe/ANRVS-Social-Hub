@@ -1,0 +1,329 @@
+import { NextRequest, NextResponse } from "next/server";
+import { Pool, type PoolClient } from "pg";
+import { z } from "zod";
+import {
+  digest,
+  random,
+  hashPassword,
+  matches,
+} from "../../../lib/password.mjs";
+import {
+  categories,
+  platforms,
+  stations,
+  type Member,
+} from "../../../lib/desk";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+const cache = globalThis as typeof globalThis & { samiti?: Pool };
+const pool = (cache.samiti ??= new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 6,
+  connectionTimeoutMillis: 4000,
+}));
+if (!pool.listenerCount("error"))
+  pool.on("error", (err: Error & { code?: string }) =>
+    console.error("Idle database connection dropped", err.code),
+  );
+const json = (data: unknown, status = 200) =>
+  NextResponse.json(data, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+class Problem extends Error {
+  constructor(
+    message: string,
+    public status = 400,
+  ) {
+    super(message);
+  }
+}
+const url = z
+  .string()
+  .trim()
+  .max(1200)
+  .url()
+  .refine(
+    (s) =>
+      s.startsWith("https://") && !new URL(s).username && !new URL(s).password,
+    "Use an HTTPS link without credentials.",
+  );
+const draft = z.object({
+  kind: z.enum(["Post", "Reply"]),
+  platform: z.enum(platforms),
+  station: z.enum(stations),
+  title: z.string().trim().min(1).max(140),
+  category: z.enum(categories),
+  body: z.string().trim().min(1).max(5000),
+  incoming: z.string().trim().max(3000),
+  source: z.union([z.literal(""), url]),
+});
+const integer = z.number().int().positive();
+const account = z.object({
+  name: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_-]{3,36}$/),
+  password: z.string().min(12).max(128),
+});
+async function current(req: NextRequest, c: PoolClient): Promise<Member> {
+  const me = (
+    await c.query(
+      "SELECT m.id,m.name,m.role FROM members m JOIN sessions s ON m.id=s.member WHERE token=$1 AND expires>now()",
+      [digest(req.cookies.get("hub_session")?.value || "")],
+    )
+  ).rows[0];
+  if (!me) throw new Problem("Please sign in.", 401);
+  return me;
+}
+async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
+  let c: PoolClient | undefined;
+  try {
+    if (!process.env.DATABASE_URL)
+      throw new Problem(
+        "Add DATABASE_URL to .env.local and run npm run setup.",
+        503,
+      );
+    c = await pool.connect();
+    await c.query("BEGIN");
+    const response = await fn(c);
+    await c.query("COMMIT");
+    return response;
+  } catch (e) {
+    await c?.query("ROLLBACK").catch(() => {});
+    if (e instanceof Problem) return json({ error: e.message }, e.status);
+    if (e instanceof z.ZodError)
+      return json(
+        {
+          error:
+            "Check " + e.issues[0].path.join(".") + " — " + e.issues[0].message,
+        },
+        400,
+      );
+    if ((e as { code?: string }).code === "23505")
+      return json({ error: "That username is taken." }, 409);
+    console.error("Hub request failed", (e as { code?: string }).code);
+    return json(
+      {
+        error: "Database unavailable. Check PostgreSQL and run npm run setup.",
+      },
+      503,
+    );
+  } finally {
+    c?.release();
+  }
+}
+export async function GET(req: NextRequest) {
+  return db(async (c) => {
+    const me = await current(req, c);
+    const members = (
+      await c.query("SELECT id,name,role FROM members ORDER BY id")
+    ).rows;
+    const items = (
+      await c.query(
+        "SELECT i.*,m.name AS writer FROM items i JOIN members m ON m.id=i.author ORDER BY updated DESC",
+      )
+    ).rows;
+    const events = (
+      await c.query(
+        "SELECT e.id,e.action,e.happened,m.name,i.title FROM events e JOIN members m ON e.actor=m.id LEFT JOIN items i ON e.item=i.id ORDER BY e.id DESC LIMIT 50",
+      )
+    ).rows;
+    return json({ me, members, items, events });
+  });
+}
+export async function POST(req: NextRequest) {
+  if (
+    req.headers.get("origin") !==
+      req.nextUrl.protocol + "//" + req.headers.get("host") ||
+    req.headers.get("content-type")?.split(";")[0] !== "application/json"
+  )
+    return json({ error: "Use this workspace from its own address." }, 403);
+  if (Number(req.headers.get("content-length")) > 65536)
+    return json({ error: "Request too large." }, 413);
+  const input = await req.json().catch(() => null);
+  if (!input || typeof input.action !== "string")
+    return json({ error: "Invalid request." }, 400);
+  return db(async (c) => {
+    const { action } = input;
+    if (action === "login" || action === "join") {
+      const { name, password } = account.parse(input);
+      let id: number;
+      if (action === "join") {
+        const invite = (
+          await c.query(
+            "DELETE FROM invites WHERE token=$1 AND expires>now() RETURNING role",
+            [digest(z.string().parse(input.code).trim())],
+          )
+        ).rows[0];
+        if (!invite)
+          throw new Problem("Invalid, expired or already used invite.");
+        id = (
+          await c.query(
+            "INSERT INTO members(name,secret,role) VALUES ($1,$2,$3) RETURNING id",
+            [name, await hashPassword(password), invite.role],
+          )
+        ).rows[0].id;
+        await c.query(
+          "INSERT INTO events(actor,action) VALUES ($1,'joined the team')",
+          [id],
+        );
+      } else {
+        const member = (
+          await c.query("SELECT id,secret FROM members WHERE name=$1", [name])
+        ).rows[0];
+        if (!member || !(await matches(password, member.secret)))
+          throw new Problem("Check your username and password.", 401);
+        id = member.id;
+      }
+      const token = random();
+      await c.query("DELETE FROM sessions WHERE expires<=now()");
+      await c.query("INSERT INTO sessions(token,member) VALUES ($1,$2)", [
+        digest(token),
+        id,
+      ]);
+      const res = json({ ok: true });
+      res.cookies.set("hub_session", token, {
+        sameSite: "strict",
+        httpOnly: true,
+        secure: req.nextUrl.protocol === "https:",
+        path: "/",
+        maxAge: 43200,
+      });
+      return res;
+    }
+    const me = await current(req, c);
+    if (action === "logout") {
+      await c.query("DELETE FROM sessions WHERE token=$1", [
+        digest(req.cookies.get("hub_session")!.value),
+      ]);
+      const res = json({ ok: true });
+      res.cookies.delete("hub_session");
+      return res;
+    }
+    if (action === "invite") {
+      if (me.role !== "Admin")
+        throw new Problem("Only admins can invite members.", 403);
+      const role = z.enum(["Reviewer", "Creator", "Viewer"]).parse(input.role);
+      const code = random();
+      await c.query(
+        "INSERT INTO invites(token,role,issuer) VALUES ($1,$2,$3)",
+        [digest(code), role, me.id],
+      );
+      await c.query("INSERT INTO events(actor,action) VALUES ($1,$2)", [
+        me.id,
+        "created an invitation for a " + role,
+      ]);
+      return json({ code });
+    }
+    if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
+    async function record(id: number, label: string) {
+      await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
+        me.id,
+        id,
+        label,
+      ]);
+      return json({ id });
+    }
+    if (action === "create" || action === "edit") {
+      const d = draft.parse(input.draft);
+      if (d.kind === "Reply" && !d.incoming)
+        throw new Problem("Paste the original comment first.");
+      const values = [
+        d.kind,
+        d.platform,
+        d.station,
+        d.title,
+        d.category,
+        d.body,
+        d.kind === "Reply" ? d.incoming : "",
+        d.source,
+        me.id,
+      ];
+      if (action === "create") {
+        const id = (
+          await c.query(
+            "INSERT INTO items(kind,platform,station,title,category,body,incoming,source,author) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+            values,
+          )
+        ).rows[0].id;
+        return record(id, "drafted a " + d.kind.toLowerCase());
+      }
+      const id = integer.parse(input.id);
+      const saved = await c.query(
+        "UPDATE items SET kind=$1,platform=$2,station=$3,title=$4,category=$5,body=$6,incoming=$7,source=$8,revision=revision+1,updated=now(),state='Draft' WHERE author=$9 AND id=$10 AND revision=$11 AND state IN ('Draft','Changes')",
+        [...values, id, integer.parse(input.revision)],
+      );
+      if (!saved.rowCount)
+        throw new Problem(
+          "Only the writer may edit a current draft or returned item. Refresh to check.",
+          409,
+        );
+      return record(id, "edited a draft");
+    }
+    const id = integer.parse(input.id);
+    const row = (
+      await c.query("SELECT * FROM items WHERE id=$1 FOR UPDATE", [id])
+    ).rows[0];
+    if (!row || row.revision !== input.revision)
+      throw new Problem("This item has changed. Refresh the workspace.", 409);
+    const reviewer = ["Admin", "Reviewer"].includes(me.role);
+    let state = "",
+      note = "",
+      link = "";
+    if (action === "submit" && row.state === "Draft" && me.id === row.author) {
+      if (row.category === "Official update" && !row.source)
+        throw new Problem(
+          "Add a source link before submitting an official update.",
+        );
+      state = "In review";
+    } else if (
+      ["approve", "return"].includes(action) &&
+      row.state === "In review" &&
+      reviewer &&
+      me.id !== row.author
+    ) {
+      if (action === "approve") {
+        if (row.category === "Official update" && input.verified !== true)
+          throw new Problem("Check the source before approving.");
+        state = "Approved";
+      } else {
+        note = z.string().trim().min(1).max(600).parse(input.note);
+        state = "Changes";
+      }
+    } else if (
+      action === "shared" &&
+      row.state === "Approved" &&
+      (reviewer || me.id === row.author)
+    ) {
+      link = url.parse(input.link);
+      const host = new URL(link).hostname;
+      const domain =
+        row.platform === "X" ? "x.com" : row.platform.toLowerCase() + ".com";
+      if (host !== domain && !host.endsWith("." + domain))
+        throw new Problem("Use a link from " + domain + ".");
+      state = "Shared";
+    } else
+      throw new Problem(
+        "This action requires the appropriate role, author and review state.",
+        403,
+      );
+    await c.query(
+      "UPDATE items SET state=$2,note=$3,permalink=$4,revision=revision+1,updated=now() WHERE id=$1",
+      [id, state, note, link],
+    );
+    return record(
+      id,
+      (
+        {
+          submit: "submitted for review",
+          approve: "approved",
+          return: "requested changes",
+          shared: "recorded a shared link",
+        } as Record<string, string>
+      )[action],
+    );
+  });
+}

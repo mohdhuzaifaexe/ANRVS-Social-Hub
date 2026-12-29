@@ -1,0 +1,12 @@
+import "./globals.css";
+export const metadata = {
+  title: "Social Hub · ANRVS",
+  description: "Editorial workspace for Ambedkar Nagar Railway Vikas Samiti",
+};
+export default function Layout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  );
+}

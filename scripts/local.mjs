@@ -1,0 +1,287 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  copyFileSync,
+  constants,
+  realpathSync,
+} from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync, spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { randomBytes } from "node:crypto";
+import { createInterface } from "node:readline/promises";
+
+const win = process.platform === "win32";
+const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = win ? "D:\\ANRVS-Social-Hub" : source;
+const stopping = process.argv.includes("--stop");
+const setupOnly = process.argv.includes("--setup-only");
+const port = 55437;
+const base = win
+  ? join(process.env.LOCALAPPDATA, "ANRVS-Social-Hub")
+  : join(root, ".local-db");
+const data = join(base, "pgdata");
+const dbfile = join(base, "connection.txt");
+const files = [
+  ".env.example",
+  ".gitignore",
+  "START.cmd",
+  "STOP-DB.cmd",
+  "README.md",
+  "BLUEPRINT.md",
+  "package.json",
+  "package-lock.json",
+  "tsconfig.json",
+  "app/api/hub/route.ts",
+  "app/layout.tsx",
+  "app/page.tsx",
+  "app/globals.css",
+  "lib/desk.ts",
+  "lib/password.mjs",
+  "public/rail.svg",
+  "scripts/local.mjs",
+  "scripts/setup.mjs",
+  "scripts/schema.sql",
+  "tests/desk.test.mjs",
+  "tests/workflow.test.mjs",
+];
+function run(bin, args, settings = {}) {
+  const out = spawnSync(bin, args, {
+    stdio: "inherit",
+    cwd: root,
+    ...settings,
+  });
+  if (out.error) throw out.error;
+  if (out.status !== 0)
+    throw Error("Could not finish " + bin + ". See the message above.");
+}
+function installFolder() {
+  if (!win || stopping || source.toLowerCase() === root.toLowerCase()) return;
+  if (!existsSync("D:\\"))
+    throw Error("Drive D: is unavailable. No files have been copied.");
+  if (existsSync(root))
+    throw Error(
+      "Folder already exists. No files overwritten. Open " +
+        root +
+        "\\START.cmd if it is your ANRVS project.",
+    );
+  for (const f of files)
+    if (!existsSync(join(source, f)))
+      throw Error("Missing " + f + ". Extract all files first.");
+  mkdirSync(root);
+  for (const f of files) {
+    const dest = join(root, f);
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(join(source, f), dest, constants.COPYFILE_EXCL);
+  }
+  console.log(
+    "Created " + root + ". Use START.cmd from this folder next time.",
+  );
+}
+function postgres() {
+  const old = join(data, "PG_VERSION");
+  const versions = existsSync(old)
+    ? [readFileSync(old, "utf8").trim()]
+    : ["18", "17", "16", "15", "19"];
+  const binDirs = [
+    process.env.ANRVS_PG_BIN,
+    ...versions.map((v) =>
+      join(
+        process.env.ProgramFiles || "C:\\Program Files",
+        "PostgreSQL",
+        v,
+        "bin",
+      ),
+    ),
+  ].filter(Boolean);
+  const find = (tool) => tool + (win ? ".exe" : "");
+  const dir = binDirs.find((d) =>
+    ["postgres", "initdb", "pg_ctl"].every((t) => existsSync(join(d, find(t)))),
+  );
+  if (!dir)
+    throw Error(
+      "PostgreSQL tools were not found. Set ANRVS_PG_BIN to your PostgreSQL bin folder. See README.md.",
+    );
+  const tool = (t) => join(dir, find(t));
+  const ctl = (...args) => run(tool("pg_ctl"), ["-D", data, ...args]);
+  const running = () =>
+    existsSync(old) &&
+    spawnSync(tool("pg_ctl"), ["-D", data, "status"], { stdio: "ignore" })
+      .status === 0;
+  return { tool, ctl, running };
+}
+async function available(number) {
+  await new Promise((ok, fail) => {
+    const srv = createServer();
+    srv.once("error", () =>
+      fail(
+        Error(
+          "Port " +
+            number +
+            " is in use. Check whether a previous session is already running.",
+        ),
+      ),
+    );
+    srv.listen(number, "127.0.0.1", () => srv.close(ok));
+  });
+}
+async function database(pg) {
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  if (!existsSync(dbfile)) {
+    if (existsSync(data))
+      throw Error(
+        "Existing cluster has no matching connection file. Stopping to preserve data.",
+      );
+    const password = randomBytes(32).toString("hex");
+    writeFileSync(
+      dbfile,
+      "postgresql://anrvs:" + password + "@127.0.0.1:" + port + "/postgres",
+      { flag: "wx", mode: 0o600 },
+    );
+  }
+  const url = readFileSync(dbfile, "utf8").trim();
+  if (
+    !/^postgresql:\/\/anrvs:[0-9a-f]{64}@127\.0\.0\.1:55437\/postgres$/.test(
+      url,
+    )
+  )
+    throw Error("Unexpected local database configuration. No changes made.");
+  if (!existsSync(join(data, "PG_VERSION"))) {
+    const tmp = join(base, "init-" + randomBytes(6).toString("hex"));
+    writeFileSync(tmp, new URL(url).password + "\n", {
+      flag: "wx",
+      mode: 0o600,
+    });
+    try {
+      run(pg.tool("initdb"), [
+        "-D",
+        data,
+        "-U",
+        "anrvs",
+        "--pwfile=" + tmp,
+        "-A",
+        "scram-sha-256",
+        "--no-locale",
+        "-E",
+        "UTF8",
+      ]);
+    } finally {
+      unlinkSync(tmp);
+    }
+  }
+  if (!pg.running()) {
+    await available(port);
+    pg.ctl(
+      "-l",
+      join(base, "postgres.log"),
+      "-o",
+      "-h 127.0.0.1 -p " + port + (win ? "" : " -k ''"),
+      "-w",
+      "start",
+    );
+  }
+  return url;
+}
+async function main() {
+  if (Number(process.versions.node.split(".")[0]) < 24)
+    throw Error("Use Node 24.12+ or 26.");
+  installFolder();
+  if (stopping && !existsSync(join(data, "PG_VERSION"))) {
+    console.log("No private database found.");
+    return;
+  }
+  const pg = postgres();
+  if (stopping) {
+    if (pg.running()) pg.ctl("-m", "fast", "-w", "stop");
+    else console.log("Private database is already stopped.");
+    return;
+  }
+  process.chdir(root);
+  console.log("ANRVS Social Hub | " + realpathSync(root));
+  if (!setupOnly) await available(3000);
+  if (
+    !existsSync(join(root, "node_modules", "next", "dist", "bin", "next")) ||
+    !existsSync(join(root, "node_modules", ".package-lock.json"))
+  ) {
+    console.log(
+      "Installing project dependencies. Internet is required on the first run.",
+    );
+    if (win)
+      run(process.env.ComSpec || "cmd.exe", [
+        "/d",
+        "/c",
+        "npm.cmd ci --no-fund --no-audit",
+      ]);
+    else run("npm", ["ci", "--no-fund", "--no-audit"]);
+  }
+  process.env.DATABASE_URL = await database(pg);
+  process.env.NEXT_TELEMETRY_DISABLED = "1";
+  console.log(
+    "Private project database ready. Your regular PostgreSQL service is unchanged.",
+  );
+  run(process.execPath, ["scripts/setup.mjs"]);
+  if (setupOnly) return;
+  if (process.stdin.isTTY) {
+    const terminal = createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+    await terminal.question(
+      "Save any new admin password above privately. Press Enter to launch the app. ",
+    );
+    terminal.close();
+  }
+  const url = "http://127.0.0.1:3000";
+  console.log(
+    "Opening " +
+      url +
+      " | Leave this window open. Press Ctrl+C to stop the app.",
+  );
+  const child = spawn(
+    process.execPath,
+    [
+      "node_modules/next/dist/bin/next",
+      "dev",
+      "--webpack",
+      "-H",
+      "127.0.0.1",
+      "-p",
+      "3000",
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  let done = false;
+  child.once("exit", (code) => {
+    done = true;
+    process.exitCode = code ?? 0;
+  });
+  child.once("error", () => {
+    done = true;
+    process.exitCode = 1;
+    console.error("Could not launch Next.js.");
+  });
+  for (let n = 0; n < 90 && !done; n++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      if (response.ok && (await response.text()).includes("Social Hub")) {
+        console.log("Ready at " + url);
+        if (win)
+          spawn(
+            process.env.ComSpec || "cmd.exe",
+            ["/d", "/c", "start", "", url],
+            { stdio: "ignore" },
+          ).unref();
+        return;
+      }
+    } catch {}
+  }
+}
+main().catch((e) => {
+  console.error("ANRVS setup: " + e.message);
+  process.exitCode = 1;
+});

@@ -1,0 +1,867 @@
+"use client";
+import { useEffect, useState } from "react";
+import {
+  TrainFront,
+  LayoutDashboard,
+  Files,
+  MessagesSquare,
+  ListChecks,
+  Users,
+  History,
+  Plus,
+  RefreshCw,
+  LogOut,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Copy,
+  PenLine,
+  ChevronRight,
+  X,
+  Menu,
+  NotebookPen,
+  Send,
+  Lightbulb,
+  CheckCircle2,
+  Link2,
+  MessageCircle,
+  Search,
+} from "lucide-react";
+import {
+  stations,
+  ideas,
+  platforms,
+  categories,
+  idea,
+  suggest,
+  type Desk,
+  type Item,
+  type Draft,
+} from "../lib/desk";
+
+const pages = [
+  "Overview",
+  "Posts",
+  "Replies",
+  "Review queue",
+  "Team",
+  "Activity",
+];
+const icons = [
+  LayoutDashboard,
+  Files,
+  MessagesSquare,
+  ListChecks,
+  Users,
+  History,
+];
+const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
+const counts = ["Drafts", "In review", "Approved", "Shared"];
+const ist = (iso: string) =>
+  new Date(iso).toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Asia/Kolkata",
+  });
+const blank = (reply = false): Draft => ({
+  kind: reply ? "Reply" : "Post",
+  title: "",
+  incoming: "",
+  body: "",
+  station: "Tanda",
+  platform: "Facebook",
+  category: reply ? "Feedback" : "Demand",
+  source: "",
+});
+const brand = (
+  <div className="brand">
+    <span>
+      <TrainFront size={24} />
+    </span>
+    <div>
+      Social Hub<small>ANRVS</small>
+    </div>
+  </div>
+);
+function tag(s: string) {
+  return <span className={"tag t" + states.indexOf(s)}>{s}</span>;
+}
+async function request(data?: object) {
+  const res = await fetch(
+    "/api/hub",
+    data
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        }
+      : { cache: "no-store" },
+  );
+  const value = await res.json();
+  if (!data && res.status === 401) return null;
+  if (!res.ok) throw Error(value.error || "Request failed");
+  return value;
+}
+export default function Home() {
+  const [desk, setDesk] = useState<Desk | null>(null),
+    [loading, setLoading] = useState(true),
+    [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""),
+    [join, setJoin] = useState(false),
+    [page, setPage] = useState(0),
+    [menu, setMenu] = useState(false);
+  const [filter, setFilter] = useState(""),
+    [station, setStation] = useState(""),
+    [query, setQuery] = useState("");
+  const [draft, setDraft] = useState<Draft | null>(null),
+    [item, setItem] = useState<Item | null>(null);
+  const [code, setCode] = useState(""),
+    [copied, setCopied] = useState(false),
+    [chosen, choose] = useState<number | null>(null);
+  function close() {
+    setDraft(null);
+    setItem(null);
+    setError("");
+    setCopied(false);
+  }
+  function go(i: number, f = "") {
+    close();
+    setPage(i);
+    setFilter(f);
+    setStation("");
+    setMenu(false);
+    setQuery("");
+    setCode("");
+    window.scrollTo(0, 0);
+  }
+  async function load() {
+    const d = await request();
+    setDesk(d);
+    return d as Desk | null;
+  }
+  useEffect(() => {
+    load()
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, []);
+  async function act(data?: Record<string, unknown>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = data ? await request(data) : null;
+      if (data?.action === "logout") {
+        setDesk(null);
+        setJoin(false);
+        go(0);
+        return;
+      }
+      const d = await load();
+      close();
+      if (result?.code) setCode(result.code);
+      if (result?.id && d)
+        setItem(d.items.find((i) => i.id === result.id) || null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Please retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError("Select and copy the text manually.");
+    }
+  }
+  const alert = error && <p role="alert">{error}</p>;
+  if (loading) return <main className="loading">Opening Social Hub…</main>;
+  if (!desk)
+    return (
+      <main className="gate">
+        <section>
+          <div className="intro">
+            {brand}
+            <div>
+              <small>AMBEDKAR NAGAR</small>
+              <h1>Railway Vikas Samiti</h1>
+              <p>
+                Plan station campaigns and review community replies together.
+              </p>
+            </div>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              act({
+                action: join ? "join" : "login",
+                ...Object.fromEntries(new FormData(e.currentTarget)),
+              });
+            }}
+          >
+            <h2>{join ? "Join the team" : "Team sign in"}</h2>
+            {join && (
+              <label>
+                Invitation code
+                <input required name="code" autoComplete="off" />
+              </label>
+            )}
+            <label>
+              Username
+              <input
+                required
+                name="name"
+                autoComplete="username"
+                pattern="[a-zA-Z0-9_\-]{3,36}"
+                title="3–36 letters, numbers, hyphens or underscores"
+              />
+            </label>
+            <label>
+              Password
+              <input
+                required
+                name="password"
+                minLength={12}
+                maxLength={128}
+                type="password"
+                autoComplete={join ? "new-password" : "current-password"}
+                placeholder={join ? "At least 12 characters" : ""}
+              />
+            </label>
+            {alert}
+            <button className="primary" disabled={busy}>
+              {join ? "Create account" : "Sign in"}
+              <ArrowRight />
+            </button>
+            <button
+              type="button"
+              className="text"
+              onClick={() => {
+                setJoin(!join);
+                setError("");
+              }}
+            >
+              {join ? "Back to sign in" : "Use an invitation code"}
+            </button>
+          </form>
+        </section>
+      </main>
+    );
+  const { me, items, members, events } = desk;
+  const write = me.role !== "Viewer",
+    review = ["Reviewer", "Admin"].includes(me.role);
+  const next =
+    chosen ?? stations.map((_, i) => i).sort((a, b) => last(a) - last(b))[0];
+  function last(i: number) {
+    return (
+      Date.parse(
+        items.find((t) => t.kind === "Post" && t.station === stations[i])
+          ?.updated || "",
+      ) || 0
+    );
+  }
+  const visible = items.filter(
+    (i) =>
+      (page !== 1 || i.kind === "Post") &&
+      (page !== 2 || i.kind === "Reply") &&
+      (page !== 3 || i.state === "In review") &&
+      (!filter || i.state === filter) &&
+      (!station || i.station === station) &&
+      [i.title, i.body, i.incoming, i.writer, i.platform]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  const show =
+    page === 0 && !filter && !station && !query ? visible.slice(0, 6) : visible;
+  const own = item?.author === me.id,
+    edit = own && ["Draft", "Changes"].includes(item!.state);
+  const change = (action: string, extra = {}) =>
+    act({ action, id: item?.id, revision: item?.revision, ...extra });
+  const patch = (d: Partial<Draft>) => setDraft({ ...draft!, ...d });
+  const open = !!(item || draft);
+  const recent = (
+    <>
+      {events.length === 0 ? (
+        <p>No team activity yet.</p>
+      ) : (
+        events.slice(0, page === 0 ? 4 : 50).map((e) => (
+          <div className="entry" key={e.id}>
+            <span className="avatar">{e.name[0].toUpperCase()}</span>
+            <div>
+              <b>{e.name}</b> {e.action}{" "}
+              {e.title && <strong>· {e.title}</strong>}
+              <small>{ist(e.happened)} IST</small>
+            </div>
+          </div>
+        ))
+      )}
+    </>
+  );
+  return (
+    <div className="shell">
+      <aside inert={open} className={menu ? "open" : ""}>
+        {brand}
+        <p>
+          Ambedkar Nagar Railway
+          <br />
+          Vikas Samiti
+        </p>
+        <nav>
+          {pages.map((p, i) => {
+            const Icon = icons[i];
+            return (
+              <button
+                key={p}
+                className={page === i ? "active" : ""}
+                onClick={() => go(i)}
+              >
+                <Icon />
+                {p}
+                {i === 3 && (
+                  <em>{items.filter((t) => t.state === "In review").length}</em>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+        <footer>
+          <span className="avatar">{me.name[0].toUpperCase()}</span>
+          <div>
+            {me.name}
+            <small>{me.role}</small>
+          </div>
+          <button
+            aria-label="Sign out"
+            onClick={() => act({ action: "logout" })}
+          >
+            <LogOut />
+          </button>
+        </footer>
+      </aside>
+      {menu && (
+        <button
+          className="veil"
+          aria-label="Close navigation"
+          onClick={() => setMenu(false)}
+        />
+      )}
+      <main className="work" inert={open || menu}>
+        <header>
+          <button
+            className="mobile"
+            aria-label="Menu"
+            onClick={() => setMenu(true)}
+          >
+            <Menu />
+          </button>
+          <h1>{pages[page]}</h1>
+          <button
+            className="refresh"
+            aria-label="Refresh"
+            disabled={busy}
+            onClick={() => act()}
+          >
+            <RefreshCw />
+          </button>
+          {write && (
+            <button
+              className="primary"
+              onClick={() => setDraft(blank(page === 2))}
+            >
+              <Plus />
+              {page === 2 ? "New reply" : "New post"}
+            </button>
+          )}
+        </header>
+        {!open && alert}
+        {page === 0 && (
+          <>
+            <div className="hero">
+              <div>
+                <small>
+                  <Lightbulb /> POST IDEA &nbsp; / &nbsp;{" "}
+                  {stations[next].toUpperCase()}
+                </small>
+                <h2>{ideas[next][0]}</h2>
+                <p lang="hi">{ideas[next][1]}</p>
+                <div className="row">
+                  {write && (
+                    <button onClick={() => setDraft(idea(next, "Facebook"))}>
+                      Use idea <ArrowUpRight />
+                    </button>
+                  )}
+                  <button
+                    className="ghost"
+                    onClick={() => choose((next + 1) % stations.length)}
+                  >
+                    Next station <ChevronRight />
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="stats">
+              {counts.map((s, i) => {
+                const Icon = [NotebookPen, ListChecks, CheckCircle2, Send][i],
+                  f = states[i > 1 ? i + 1 : i];
+                return (
+                  <button
+                    className={filter === f ? "selected" : ""}
+                    key={s}
+                    onClick={() => go(0, filter === f ? "" : f)}
+                  >
+                    <Icon />
+                    <span>{s}</span>
+                    <b>{items.filter((t) => t.state === f).length}</b>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+        {page < 4 ? (
+          <div className={page === 0 ? "grid" : ""}>
+            <section className="panel">
+              <div className="title">
+                <h2>
+                  {page === 0
+                    ? filter || "Recent work"
+                    : page === 3
+                      ? "Awaiting a decision"
+                      : page === 1
+                        ? "Post library"
+                        : "Comment replies"}
+                </h2>
+                {page === 0 && write && (
+                  <button
+                    className="text"
+                    onClick={() => setDraft(blank(true))}
+                  >
+                    <MessageCircle /> Draft reply
+                  </button>
+                )}
+              </div>
+              <div className="controls">
+                <label className="search">
+                  <Search />
+                  <input
+                    type="search"
+                    aria-label="Search"
+                    placeholder="Search work"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </label>
+                <select
+                  aria-label="Station filter"
+                  value={station}
+                  onChange={(e) => setStation(e.target.value)}
+                >
+                  <option value="">All stations</option>
+                  {stations.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+                {page !== 3 && (
+                  <select
+                    aria-label="Status filter"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  >
+                    <option value="">All statuses</option>
+                    {states.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              {show.map((t) => (
+                <button className="line" key={t.id} onClick={() => setItem(t)}>
+                  <span className={"platform " + t.platform}>
+                    {t.platform === "Facebook"
+                      ? "f"
+                      : t.platform === "X"
+                        ? "𝕏"
+                        : "◎"}
+                  </span>
+                  <span className="subject">
+                    {t.title}
+                    <small>
+                      {t.kind} · {t.station} · {t.writer}
+                    </small>
+                  </span>
+                  {tag(t.state)}
+                  <ChevronRight />
+                </button>
+              ))}
+              {!show.length && (
+                <div className="empty">
+                  <Files />
+                  <h3>
+                    {items.length
+                      ? "No matching items"
+                      : "Your workspace is ready"}
+                  </h3>
+                  <p>
+                    {items.length
+                      ? "Try another filter or refresh."
+                      : "Posts and replies will appear here."}
+                  </p>
+                </div>
+              )}
+            </section>
+            {page === 0 && (
+              <section className="panel">
+                <div className="title">
+                  <h2>Team activity</h2>
+                  <button
+                    aria-label="All activity"
+                    className="text"
+                    onClick={() => go(5)}
+                  >
+                    <ArrowUpRight />
+                  </button>
+                </div>
+                {recent}
+              </section>
+            )}
+          </div>
+        ) : page === 4 ? (
+          <div className="grid">
+            <section className="panel">
+              <h2>Members · {members.length}</h2>
+              {members.map((m) => (
+                <div className="entry" key={m.id}>
+                  <span className="avatar">{m.name[0].toUpperCase()}</span>
+                  <div>
+                    <b>{m.name}</b>
+                    {me.id === m.id ? " (you)" : ""}
+                    <small>{m.role}</small>
+                  </div>
+                </div>
+              ))}
+            </section>
+            {me.role === "Admin" && (
+              <form
+                className="panel"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  act({
+                    action: "invite",
+                    role: new FormData(e.currentTarget).get("role"),
+                  });
+                }}
+              >
+                <h2>Invite a member</h2>
+                <p>Share the code privately. It works once within 24 hours.</p>
+                <label>
+                  Role
+                  <select name="role">
+                    {["Reviewer", "Creator", "Viewer"].map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
+                  </select>
+                </label>
+                <button className="primary" disabled={busy}>
+                  Create code
+                </button>
+                {code && (
+                  <>
+                    <code>{code}</code>
+                    <button type="button" onClick={() => copy(code)}>
+                      {copied ? "Copied" : "Copy code"}
+                    </button>
+                  </>
+                )}
+              </form>
+            )}
+          </div>
+        ) : (
+          <section className="panel">
+            <h2>Latest 50 actions</h2>
+            {recent}
+          </section>
+        )}
+        <p className="foot">
+          <Link2 /> Manual publishing · Facebook, Instagram and X are offline
+          here. All times in IST.
+        </p>
+      </main>
+      {open && (
+        <div className="overlay">
+          <section
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Content details"
+          >
+            <div className="title">
+              <h2>
+                {draft
+                  ? item
+                    ? "Edit draft"
+                    : "New " + draft.kind.toLowerCase()
+                  : item?.kind + " details"}
+              </h2>
+              <button
+                aria-label="Close"
+                disabled={busy}
+                onClick={() => {
+                  if (!draft || confirm("Close without saving changes?"))
+                    close();
+                }}
+              >
+                <X />
+              </button>
+            </div>
+            {draft ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  change(item ? "edit" : "create", { draft });
+                }}
+              >
+                <div className="pair">
+                  <label>
+                    Station
+                    <select
+                      value={draft.station}
+                      onChange={(e) => patch({ station: e.target.value })}
+                    >
+                      {stations.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Platform
+                    <select
+                      value={draft.platform}
+                      onChange={(e) => {
+                        const p = e.target.value,
+                          idx = stations.indexOf(
+                            draft.station as (typeof stations)[number],
+                          );
+                        patch(
+                          draft.kind === "Post" &&
+                            draft.body === idea(idx, draft.platform).body
+                            ? { body: idea(idx, p).body, platform: p }
+                            : { platform: p },
+                        );
+                      }}
+                    >
+                      {platforms.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label>
+                  Internal title
+                  <input
+                    value={draft.title}
+                    maxLength={140}
+                    required
+                    placeholder="e.g. Tanda passenger service"
+                    onChange={(e) => patch({ title: e.target.value })}
+                  />
+                </label>
+                {draft.kind === "Reply" && (
+                  <>
+                    <label>
+                      Original comment
+                      <textarea
+                        required
+                        rows={3}
+                        maxLength={3000}
+                        value={draft.incoming}
+                        placeholder="Paste a comment without personal information"
+                        onChange={(e) => patch({ incoming: e.target.value })}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="text"
+                      disabled={!draft.incoming.trim()}
+                      onClick={() => {
+                        if (
+                          !draft.body ||
+                          confirm(
+                            "Replace the current text with a Hindi template?",
+                          )
+                        )
+                          patch({ body: suggest(draft.incoming) });
+                      }}
+                    >
+                      <PenLine /> Use Hindi reply template
+                    </button>
+                  </>
+                )}
+                <label>
+                  {draft.kind} text
+                  <textarea
+                    required
+                    rows={5}
+                    value={draft.body}
+                    maxLength={5000}
+                    onChange={(e) => patch({ body: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Category
+                  <select
+                    value={draft.category}
+                    onChange={(e) => patch({ category: e.target.value })}
+                  >
+                    {categories.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Source link{" "}
+                  {draft.category === "Official update"
+                    ? "· required before review"
+                    : "· optional"}
+                  <input
+                    type="url"
+                    value={draft.source}
+                    placeholder="https://"
+                    onChange={(e) => patch({ source: e.target.value })}
+                  />
+                </label>
+                <button className="primary" disabled={busy}>
+                  Save draft
+                </button>
+              </form>
+            ) : (
+              item && (
+                <div className="details">
+                  {tag(item.state)}
+                  <h2>{item.title}</h2>
+                  <p>
+                    {item.station} · {item.platform} · {item.writer} ·{" "}
+                    {item.category}
+                  </p>
+                  {item.incoming && <blockquote>{item.incoming}</blockquote>}
+                  <div className="body">{item.body}</div>
+                  {item.source && (
+                    <a
+                      href={item.source}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Source · {new URL(item.source).hostname} ↗
+                    </a>
+                  )}
+                  {item.note && <p>Reviewer feedback — {item.note}</p>}
+                  {edit && (
+                    <div className="row">
+                      <button onClick={() => setDraft(item)}>
+                        <PenLine /> Edit
+                      </button>
+                      {item.state === "Draft" && (
+                        <button
+                          className="primary"
+                          disabled={busy}
+                          onClick={() => change("submit")}
+                        >
+                          Submit for review
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {item.state === "In review" &&
+                    (review && !own ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const fields = new FormData(e.currentTarget);
+                          change(
+                            (e.nativeEvent as SubmitEvent).submitter?.id ===
+                              "approve"
+                              ? "approve"
+                              : "return",
+                            {
+                              note: fields.get("note"),
+                              verified: fields.has("verified"),
+                            },
+                          );
+                        }}
+                      >
+                        {item.category === "Official update" && (
+                          <label className="row">
+                            <input type="checkbox" name="verified" /> I checked
+                            the source, date and wording.
+                          </label>
+                        )}
+                        <label>
+                          Feedback for changes
+                          <input name="note" maxLength={600} />
+                        </label>
+                        <div className="row">
+                          <button disabled={busy}>Request changes</button>
+                          <button
+                            id="approve"
+                            className="primary"
+                            disabled={busy}
+                          >
+                            <Check /> Approve
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <p>Waiting for another reviewer or admin.</p>
+                    ))}
+                  {item.state === "Approved" && write && (
+                    <>
+                      <button onClick={() => copy(item.body)}>
+                        <Copy />
+                        {copied ? "Copied" : "Copy approved text"}
+                      </button>
+                      {(review || own) && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            change("shared", {
+                              link: new FormData(e.currentTarget).get("link"),
+                            });
+                          }}
+                        >
+                          <label>
+                            After publishing manually, paste the public link
+                            <input
+                              type="url"
+                              required
+                              name="link"
+                              placeholder="https://"
+                            />
+                          </label>
+                          <button disabled={busy}>Record shared link</button>
+                        </form>
+                      )}
+                    </>
+                  )}
+                  {item.permalink && (
+                    <a
+                      href={item.permalink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open shared link ↗
+                    </a>
+                  )}
+                </div>
+              )
+            )}
+            {alert}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

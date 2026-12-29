@@ -1,0 +1,87 @@
+# Railway Samiti Social Hub • v0.2
+
+A local English editorial workspace for Ambedkar Nagar Railway Vikas Samiti. One Samiti, one PostgreSQL database, multiple users. Frontend and backend run inside the same Next.js app. See [BLUEPRINT.md](BLUEPRINT.md) for product decisions, upcoming features and release criteria.
+
+## First launch on Windows
+
+Use this option for a new laptop setup. The manual setup below is an alternative for developers who want to configure a separate server themselves. Choose one method and stay with it.
+
+1. Extract the complete archive in Downloads. Inside ANRVS-Social-Hub double-click **START.cmd** as your regular Windows user.
+2. The launcher copies the source into D:\ANRVS-Social-Hub when starting from another folder. It refuses to overwrite an existing project. If you already extracted the source to this exact folder, it runs in place.
+3. On first use, npm downloads locked dependencies. The launcher looks for installed PostgreSQL binaries in Program Files, starting with version 18. It creates a separate local cluster in %LOCALAPPDATA%\ANRVS-Social-Hub using port 55437 on loopback. No existing database login is needed. The database service for your other projects is left alone.
+4. Save the generated **admin** password privately before pressing Enter. It appears only once. No password should be sent in chat or screenshots.
+5. Wait for [Social Hub](http://127.0.0.1:3000) to open. Sign in with username admin and your generated password. Try the two-person review below.
+6. Stop Next.js with Ctrl+C. After that, run **STOP-DB.cmd** if you want to shut down the private PostgreSQL process. The data stays on disk. On later starts use **D:\ANRVS-Social-Hub\START.cmd**.
+
+**Requirements** — A writable D: drive, Node 24.12+ or 26 with npm, an installed PostgreSQL distribution containing initdb, postgres and pg_ctl, internet on first run, and ports 3000 and 55437 free. No VS Code extensions are needed. Use a regular account. Never share the private database folder or connection.txt. It contains data and local credentials. Back it up securely with the private database stopped.
+
+**If setup stops** — After a successful copy, continue from D:\ANRVS-Social-Hub, not the Downloads folder. When Node is available only in PowerShell, open that terminal in the project folder and run .\START.cmd. If PostgreSQL lives in a custom folder use these PowerShell commands, adjusting the first path to match your system.
+
+```powershell
+$env:ANRVS_PG_BIN = 'C:\Program Files\PostgreSQL\18\bin'
+.\START.cmd
+```
+
+A pre-existing project folder, mismatched data files or a busy port will stop setup. Check the named location or running instance before proceeding. Preserve any existing work. If a private database is moved, its data folder and connection.txt must stay together. No Windows service or automatic startup is installed.
+
+## Alternative manual setup
+
+Use Node.js 24.12+ or 26, npm and a running PostgreSQL server. Extract the ZIP into a new folder. Keep the earlier Django starter separate. This version starts empty and does not import an earlier database.
+
+1. Open pgAdmin on your own server. In the Query Tool of the existing postgres database, run this once to create a fresh database.
+
+```sql
+CREATE DATABASE samiti_hub;
+```
+
+2. Open PowerShell in the extracted samiti-hub folder containing package.json.
+
+```powershell
+npm ci
+Copy-Item .env.example .env.local
+notepad .env.local
+```
+
+3. Set DATABASE_URL to the local database. Replace the example username, password and port with your own, saving the file before continuing. URL-encode special characters in the username and password. For instance @ becomes %40 and # becomes %23. Keep this file private. Prefer a dedicated PostgreSQL role owning this database.
+
+4. Run the following in the same PowerShell window.
+
+```powershell
+npm run setup
+npm run dev
+```
+
+Setup creates tables and prints a random admin password on the first run. Save it privately. A repeat run leaves the existing password unchanged. Visit [the local workspace](http://127.0.0.1:3000) and sign in as **admin**. On later starts run only npm run dev. Use the same address throughout your session. No Python, Redis, AI subscription or social credentials are required.
+
+## Try a two-person review
+
+1. As admin open **Team**, choose **Reviewer** and click **Create code**. Copy it before navigating away. The code expires after 24 hours or first use. No email is sent.
+2. In a private browser window on the same laptop, open the same local address. Click **Use an invitation code**, paste it and choose a unique username and a password of at least 12 characters.
+3. In the admin window click **Use idea** or **Draft reply**. For a reply, remove private details before pasting a comment and choose **Use Hindi reply template** if useful. Check the text, save and submit it.
+4. Refresh the other window, open **Review queue** and click the item. Approve or request changes with feedback. Authors revise returned items and resubmit. An official update requires an HTTPS source and reviewer confirmation. The app does not authenticate a source or determine whether an announcement is true.
+5. Refresh the first window. Copy approved text, publish manually only when authorized, and enter the resulting public link to record it. Only the platform domain is checked. Shared means a team member logged the link. The app never posts, sends replies or reads social feeds.
+
+Admin can invite, draft and review. Reviewer can draft and review. Creator can draft and submit. Viewer can read. An author cannot approve their own work. All members can see the same workspace including pasted comments. Sessions last 12 hours. Refresh to see teammates' changes. The current build runs on the local computer only. A remote team will need a secured deployment.
+
+## Checks
+
+```powershell
+npm run check
+npm test
+npm run build
+npm start
+```
+
+Stop the dev server before building. The default tests run offline and skip the integration suite. To run all checks, start an isolated copy against a new disposable database, then use a second terminal in that copy. The suite adds sample users and content.
+
+```powershell
+$env:HUB_URL = 'http://127.0.0.1:3000'
+$env:TEST_ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'Disposable admin password' -AsSecureString)).Password
+try { npm test } finally { Remove-Item Env:TEST_ADMIN_PASSWORD, Env:HUB_URL }
+```
+
+If setup reports a connection error, check the PostgreSQL service, local port and database name. If PowerShell blocks npm.ps1, use npm.cmd instead. If the admin password was lost, this pilot has no self-service recovery. Do not delete an existing database to start over.
+
+## Scope
+
+This is a development pilot. Keep it on loopback. Public deployment needs rate limiting, HTTPS, access revocation and password recovery, backups, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and there is no permanent media store. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, scheduling, live analytics or connected AI.
