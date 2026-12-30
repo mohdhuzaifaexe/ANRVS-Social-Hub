@@ -38,7 +38,7 @@ function store() {
       if (sql.startsWith("SELECT *")) return { rows: [row] };
       if (sql.startsWith("SELECT page_id")) {
         assert.ok(!sql.includes("secret"));
-        const { secret, ...visible } = row;
+        const { secret, analytics, ...visible } = row;
         return { rows: [visible] };
       }
       if (sql.startsWith("INSERT INTO events")) events.push(values[1]);
@@ -55,8 +55,11 @@ function store() {
             name: values[1],
             secret: values[2],
             post_grant: values[3],
+            insights_grant: values[4],
             status: "Verified",
           });
+        else if (sql.includes("SET analytics=$1"))
+          row.analytics = JSON.parse(values[0]);
         else if (sql.includes("SET feed=$1"))
           Object.assign(row, {
             feed: JSON.parse(values[0]),
@@ -71,6 +74,8 @@ function store() {
           Object.assign(row, {
             page_id: null,
             secret: null,
+            analytics: null,
+            insights_grant: null,
             status: "Disconnected",
             feed: [],
             comment_threads: {},
@@ -108,6 +113,7 @@ test("admin access is checked before calling Meta", async () => {
       "facebookConnect",
       "facebookCheck",
       "facebookSync",
+      "facebookAnalytics",
       "facebookDisconnect",
     ])
       await assert.rejects(
@@ -189,7 +195,10 @@ function directGraph(path, fields, bearer) {
   if (path === "me/permissions") {
     assert.equal(bearer, token);
     assert.equal(fields, "permission,status");
-    return {data:[{permission:"pages_manage_posts",status:"granted"}]};
+    return { data: [
+      { permission: "pages_manage_posts", status: "granted" },
+      { permission: "read_insights", status: "granted" },
+    ] };
   }
   if (path === "me") {
     assert.equal(fields, "id,name");
@@ -217,6 +226,7 @@ test("direct Page lookup skips the list, verifies twice and stores only the conf
   const saved = await facebookAction(db, admin, confirm, read);
   assert.deepEqual(calls, [page.id, "me", page.id, "me", "me/permissions"]);
   assert.equal(db.row.post_grant, true);
+  assert.equal(db.row.insights_grant, true);
   assert.equal(db.row.page_id, page.id);
   assert.ok(Buffer.isBuffer(db.row.secret));
   assert.equal(db.row.secret.includes(access), false);
@@ -1360,4 +1370,177 @@ test("an explicit permission rejection permits only a fresh, confirmed post atte
   await f.run({ patch: { revision: f.item.revision } });
   assert.equal(f.calls.length, 2);
   assert.equal(f.item.facebook_delivery, "Sent");
+});
+
+function analytics(db, read, override = {}) {
+  return facebookAction(
+    db,
+    admin,
+    {
+      action: "facebookAnalytics",
+      pageId: page.id,
+      revision: db.row.revision,
+      ...override,
+    },
+    read,
+  );
+}
+function analyticsGraph(path, fields, bearer, deadline, cursor, period) {
+  assert.equal(bearer, access);
+  assert.equal(cursor, undefined);
+  if (path === "me")
+    return fields === "id,name" ? page : { id: page.id, followers_count: 112 };
+  if (path === page.id + "/insights") {
+    assert.ok(["week", "days_28"].includes(period));
+    const unique = fields === "page_total_media_view_unique";
+    assert.ok(unique || fields === "page_media_view");
+    return {
+      data: [
+        {
+          name: fields,
+          period,
+          values: [
+            {
+              value: unique ? 0 : period === "week" ? 60 : 270,
+              end_time: "2026-12-29T08:00:00+0000",
+            },
+            { value: 20, end_time: "2026-12-28T08:00:00+0000" },
+          ],
+        },
+      ],
+    };
+  }
+  assert.equal(path, page.id + "/published_posts");
+  const other = page.id + "_986";
+  if (fields.includes("insights.")) {
+    const name = fields.includes("(post_media_view)")
+      ? "post_media_view"
+      : "post_total_media_view_unique";
+    const row = (id, value) => ({
+      id,
+      insights: { data: [{ name, period: "lifetime", values: [{ value }] }] },
+    });
+    return {
+      data: [
+        row(other, 15),
+        row("901_999", 999),
+        row(original.id, name === "post_media_view" ? 32 : 0),
+      ],
+    };
+  }
+  return {
+    data: [
+      original,
+      { ...original, id: other, created_time: "2026-12-28T21:00:00+0000" },
+    ],
+    paging: { next: "private cursor" },
+  };
+}
+
+test("analytics uses the latest Meta window and matches lifetime metrics by ID without replacing the inbox", async () => {
+  const db = await connected();
+  db.row.feed = [{ id: "feed" }];
+  db.row.comment_threads = { feed: { synced: "saved" } };
+  await analytics(db, analyticsGraph);
+  const r = db.row.analytics;
+  assert.equal(r.followers, 112);
+  assert.deepEqual(r.week.views, {
+    value: 60,
+    end: "2026-12-29T08:00:00.000Z",
+  });
+  assert.equal(r.days_28.views.value, 270);
+  assert.equal(r.days_28.unique.value, 0);
+  assert.deepEqual(
+    r.posts.map((p) => [p.id, p.views, p.unique, p.shares]),
+    [
+      [original.id, 32, 0, 0],
+      [page.id + "_986", 15, 15, 0],
+    ],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(r),
+    /private|fbcdn|token-for-test|901_999/,
+  );
+  assert.deepEqual(db.row.feed, [{ id: "feed" }]);
+  assert.deepEqual(db.row.comment_threads, { feed: { synced: "saved" } });
+});
+test("basic analytics skips Insights calls on pre-upgrade connections or missing grants", async () => {
+  for (const grant of [null, false]) {
+    const db = await connected();
+    db.row.insights_grant = grant;
+    const paths = [];
+    await analytics(db, (...args) => {
+      paths.push(args[0]);
+      return analyticsGraph(...args);
+    });
+    assert.deepEqual(paths, ["me", page.id + "/published_posts", "me"]);
+    const r = db.row.analytics;
+    assert.equal(r.posts[0].reactions, 7);
+    assert.equal(r.posts[0].views, null);
+    assert.equal(r.followers, 112);
+    assert.deepEqual(r.week, { views: null, unique: null });
+  }
+});
+test("analytics rejects foreign profiles, wrong periods, duplicate and negative counts independently", async () => {
+  const db = await connected();
+  await analytics(db, (...args) => {
+    const [path, fields] = args;
+    const r = analyticsGraph(...args);
+    if (fields === "id,followers_count")
+      return { id: "1", followers_count: 828 };
+    if (fields === "page_media_view") throw new PageError("denied", 403, true);
+    if (fields === "page_total_media_view_unique" && args[5] === "days_28")
+      r.data[0].period = "day";
+    if (fields.includes("(post_media_view)")) {
+      r.data.push(r.data[2]);
+      r.data[0].insights.data[0].values[0].value = -1;
+    }
+    return r;
+  });
+  const r = db.row.analytics;
+  assert.equal(r.followers, null);
+  assert.equal(r.week.views, null);
+  assert.equal(r.week.unique.value, 0);
+  assert.equal(r.days_28.unique, null);
+  assert.deepEqual(
+    r.posts.map((p) => [p.views, p.unique]),
+    [
+      [null, 0],
+      [null, 15],
+    ],
+  );
+});
+test("stale analytics reads stop locally, failed refreshes preserve the snapshot and disconnect clears it", async () => {
+  const db = await connected();
+  await analytics(db, analyticsGraph);
+  const saved = structuredClone(db.row.analytics);
+  for (const override of [{ revision: 1 }, { pageId: "987654321" }])
+    await assert.rejects(
+      analytics(db, () => assert.fail(), override),
+      (e) => e.status === 409,
+    );
+  for (const expired of [false, true]) {
+    const result = await analytics(db, (...args) => {
+      if (!expired && args[0] === page.id + "/published_posts")
+        return { data: "bad" };
+      if (expired && args[1] === "page_media_view")
+        throw new PageError("expired", 400, true);
+      return analyticsGraph(...args);
+    });
+    assert.match(result.connectionError, /Saved data unchanged/);
+    assert.deepEqual(db.row.analytics, saved);
+  }
+  assert.equal(db.row.status, "Reconnect");
+  await facebookAction(
+    db,
+    admin,
+    {
+      action: "facebookDisconnect",
+      pageId: page.id,
+      revision: db.row.revision,
+    },
+    () => assert.fail(),
+  );
+  assert.equal(db.row.analytics, null);
+  assert.equal(db.row.insights_grant, null);
 });

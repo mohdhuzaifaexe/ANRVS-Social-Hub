@@ -143,6 +143,10 @@ export function Accounts({
               Post permission at connection · {fb.post_grant === true ? "Granted" :
                 fb.post_grant === false ? "Not granted" : "Not checked"}
             </small>
+            <small>
+              Insights permission at connection · {fb.insights_grant === true ? "Granted" :
+                fb.insights_grant === false ? "Not granted" : "Not checked"}
+            </small>
             {admin && fb.post_grant !== true && (
               <small>For direct posts, reconnect this Page with pages_manage_posts.</small>
             )}
@@ -466,6 +470,7 @@ export function Accounts({
               request <code>pages_read_user_content</code>. For direct replies only,
               add <code>pages_manage_engagement</code> with Page moderation access.
               To publish posts, add <code>pages_manage_posts</code> with Page content creation access.
+              For optional Page and post metrics, add <code>read_insights</code> with Page analysis access.
               Grant access to the Samiti Page.
             </li>
             <li>

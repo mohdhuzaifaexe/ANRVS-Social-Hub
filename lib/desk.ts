@@ -178,6 +178,7 @@ export type FacebookPost = {
 };
 export type Desk = {
   facebook: {
+    insights_grant: boolean | null;
     post_grant: boolean | null;
     synced: string | null;
     sync_notice: string | null;

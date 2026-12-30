@@ -159,3 +159,8 @@ ALTER TABLE items
 -- ANRVS-015. Existing connections retain read and reply access.
 ALTER TABLE facebook_connection ADD COLUMN IF NOT EXISTS post_grant boolean;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS facebook_post_id text;
+
+-- ANRVS-016. Local analytics are independent of the feed and inbox.
+ALTER TABLE facebook_connection
+ ADD COLUMN IF NOT EXISTS insights_grant boolean,
+ ADD COLUMN IF NOT EXISTS analytics jsonb;

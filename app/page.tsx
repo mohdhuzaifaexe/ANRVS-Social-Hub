@@ -16,9 +16,11 @@ import { Assistant, DraftChecks, ReplyHelp } from "./assistant";
 import { adaptCaption } from "../lib/assistant";
 import { indiaDay } from "../lib/calendar";
 import { FacebookDelivery } from "./facebook-delivery";
+import { Analytics } from "./analytics";
 import { Accounts } from "./accounts";
 import { Team } from "./team";
 import {
+  ChartColumn,
   TrainFront,
   Images,
   CalendarDays,
@@ -79,6 +81,7 @@ const pages = [
   "Media library",
   "Assistant",
   "Social accounts",
+  "Analytics",
 ];
 const icons = [
   LayoutDashboard,
@@ -92,6 +95,7 @@ const icons = [
   Images,
   Lightbulb,
   Link2,
+  ChartColumn,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
 const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
@@ -731,6 +735,7 @@ export default function Home() {
             page !== 6 &&
             page !== 7 &&
             page !== 8 &&
+            page !== 11 &&
             page !== 10 && (
               <button
                 className="primary"
@@ -970,6 +975,17 @@ export default function Home() {
               </section>
             )}
           </div>
+        ) : page === 11 ? (
+          <Analytics
+            desk={desk}
+            busy={busy}
+            accounts={() => go(10)}
+            refresh={() => act({
+              action: "facebookAnalytics",
+              pageId: desk.facebook.page_id,
+              revision: desk.facebook.revision,
+            })}
+          />
         ) : page === 10 ? (
           <Accounts
             key={desk.facebook.revision}

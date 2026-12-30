@@ -5,6 +5,7 @@ import {
   createHmac,
   randomBytes,
 } from "node:crypto";
+import type { AnalyticsSnapshot, InsightPeriod, PageValue } from "./analytics";
 import https from "node:https";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -95,11 +96,18 @@ function readGraph(
   token: string,
   deadline: number,
   after?: string,
+  period?: InsightPeriod,
 ): Promise<unknown> {
+  const insight =
+    /^\d{1,32}\/insights$/.test(path) &&
+    (fields === "page_media_view" ||
+      fields === "page_total_media_view_unique") &&
+    (period === "week" || period === "days_28");
   const feed = /^\d{1,32}\/published_posts$/.test(path);
   const comments = /^\d{1,32}(?:_\d{1,32})?\/comments$/.test(path);
   if (
     !feed &&
+    !insight &&
     !comments &&
     path !== "me" &&
     path !== "me/accounts" &&
@@ -107,7 +115,10 @@ function readGraph(
   )
     postId.parse(path);
   const url = new URL("https://graph.facebook.com/v27.0/" + path);
-  url.searchParams.set("fields", fields);
+  if (insight && period) {
+    url.searchParams.set("metric", fields);
+    url.searchParams.set("period", period);
+  } else url.searchParams.set("fields", fields);
   if (path === "me/accounts") url.searchParams.set("limit", "100");
   if (feed) url.searchParams.set("limit", "25");
   if (comments) {
@@ -598,7 +609,7 @@ export async function checkComment(
 
 export async function facebookStatus(c: PoolClient) {
   const { rows } = await c.query(
-    "SELECT page_id,name,status,post_grant,verified,checked,revision,synced,sync_notice FROM facebook_connection WHERE slot=1",
+    "SELECT page_id,name,status,post_grant,insights_grant,verified,checked,revision,synced,sync_notice FROM facebook_connection WHERE slot=1",
   );
   const status = { ...rows[0], ready: hasKey() };
   // ANRVS-012 also saved this informational message on successful syncs.
@@ -626,6 +637,7 @@ export async function facebookAction(
       "facebookConnect",
       "facebookCheck",
       "facebookSync",
+      "facebookAnalytics",
       "facebookComments",
       "facebookCheckReply",
       "facebookReadReplies",
@@ -689,6 +701,7 @@ export async function facebookAction(
     }
     // Keep only the grant signal. Failure cannot disable read-only setup or replies.
     let postGrant: boolean | null = null;
+    let insightsGrant: boolean | null = null;
     try {
       const result = await read(
         "me/permissions",
@@ -703,6 +716,9 @@ export async function facebookAction(
           ),
         })
         .parse(result);
+      insightsGrant = grants.data.some(
+        (g) => g.permission === "read_insights" && g.status === "granted",
+      );
       postGrant = grants.data.some(
         (g) => g.permission === "pages_manage_posts" && g.status === "granted",
       );
@@ -710,8 +726,8 @@ export async function facebookAction(
       postGrant = null;
     }
     await c.query(
-      "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,post_grant=$4,sync_notice=NULL,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
-      [id, name, sealPageToken(id, access), postGrant],
+      "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,post_grant=$4,insights_grant=$5,sync_notice=NULL,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      [id, name, sealPageToken(id, access), postGrant, insightsGrant],
     );
     await event(
       (row.page_id ? "reconnected" : "connected") + " Facebook Page · " + name,
@@ -721,7 +737,7 @@ export async function facebookAction(
   if (!row.page_id) throw new PageError("No Facebook Page connected.", 409);
   if (action === "facebookDisconnect") {
     await c.query(
-      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,post_grant=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
+      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,post_grant=NULL,insights_grant=NULL,analytics=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
     );
     await event("disconnected Facebook Page · " + row.name);
     return {
@@ -855,6 +871,43 @@ export async function facebookAction(
     }
     await event("synced Facebook comments · " + thread.comments.length);
     return { commentsSynced: true };
+  }
+  if (action === "facebookAnalytics") {
+    let report: AnalyticsSnapshot;
+    try {
+      report = await collectAnalytics(
+        id,
+        access,
+        row.insights_grant === true,
+        read,
+        deadline,
+      );
+    } catch (e) {
+      if (!(e instanceof PageError)) throw e;
+      if (e.denied && e.status === 400) {
+        await c.query(
+          "UPDATE facebook_connection SET status=$1,checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
+          ["Reconnect"],
+        );
+      }
+      return {
+        connectionError:
+          "Analytics refresh failed. Saved data unchanged. " + e.message,
+      };
+    }
+    await c.query(
+      "UPDATE facebook_connection SET analytics=$1::jsonb,name=$2,status='Verified',checked=clock_timestamp(),verified=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      [JSON.stringify(report), name],
+    );
+    await event(
+      "refreshed Facebook analytics · " + report.posts.length + " posts",
+    );
+    return {
+      message:
+        "Analytics refreshed. " +
+        report.posts.length +
+        " recent posts checked.",
+    };
   }
   if (action === "facebookSync") {
     let posts: FacebookPost[];
@@ -1496,5 +1549,143 @@ export async function publishFacebookPost(
   return {
     id,
     message: "Facebook confirmed the post. Open the saved link to review it.",
+  };
+}
+
+// ANRVS-016. Only retain validated counts, public post details and timestamps.
+// A Page period is one Meta window. Unique viewers cannot be added across days.
+const insightCount = z.number().int().nonnegative().safe();
+const seriesSchema = z.object({
+  name: z.string(),
+  period: z.string(),
+  values: z
+    .array(z.object({ value: z.unknown(), end_time: z.string().optional() }))
+    .max(100),
+});
+function series(raw: unknown, name: string, period: string) {
+  const envelope = z
+    .object({ data: z.array(z.unknown()).max(25) })
+    .safeParse(raw);
+  if (!envelope.success) return [];
+  const entries = envelope.data.data.flatMap((entry) => {
+    const row = seriesSchema.safeParse(entry);
+    return row.success && row.data.name === name && row.data.period === period
+      ? [row.data]
+      : [];
+  });
+  return entries.length === 1 ? entries[0].values : [];
+}
+
+async function collectAnalytics(
+  id: string,
+  token: string,
+  grant: boolean,
+  read: ReadGraph,
+  deadline: number,
+): Promise<AnalyticsSnapshot> {
+  const posts = await publishedPosts(id, token, read, deadline);
+  // Separate optional reads keep a missing metric from suppressing the others.
+  async function optional(
+    path: string,
+    fields: string,
+    period?: InsightPeriod,
+  ) {
+    try {
+      return await read(path, fields, token, deadline, undefined, period);
+    } catch (e) {
+      if (e instanceof PageError && (e.status === 403 || e.status === 502))
+        return null;
+      throw e;
+    }
+  }
+  async function pageMetric(
+    metric: string,
+    period: InsightPeriod,
+  ): Promise<PageValue | null> {
+    if (!grant) return null;
+    const raw = await optional(id + "/insights", metric, period);
+    const values = series(raw, metric, period);
+    let latest: PageValue | null = null;
+    for (const { value, end_time } of values) {
+      const n = insightCount.safeParse(value);
+      if (
+        !n.success ||
+        !end_time ||
+        !/^\d{4}-\d\d-\d\dT/.test(end_time) ||
+        !Number.isFinite(Date.parse(end_time))
+      )
+        continue;
+      const end = new Date(end_time).toISOString();
+      if (!latest || end > latest.end) latest = { value: n.data, end };
+    }
+    return latest;
+  }
+  const known = new Set(posts.map((p) => p.id));
+  async function postMetric(metric: string) {
+    const map = new Map<string, number>();
+    if (!grant || !posts.length) return map;
+    const raw = await optional(
+      id + "/published_posts",
+      "id,insights.metric(" + metric + ").period(lifetime){name,period,values}",
+    );
+    const rows = z
+      .object({ data: z.array(z.unknown()).max(25) })
+      .safeParse(raw);
+    if (!rows.success) return map;
+    const seen = new Set<string>();
+    for (const entry of rows.data.data) {
+      const row = z
+        .object({ id: postId, insights: z.unknown() })
+        .safeParse(entry);
+      if (!row.success || !known.has(row.data.id)) continue;
+      const key = row.data.id;
+      if (seen.has(key)) {
+        map.delete(key);
+        continue;
+      }
+      seen.add(key);
+      const values = series(row.data.insights, metric, "lifetime");
+      if (values.length !== 1) continue;
+      const n = insightCount.safeParse(values[0].value);
+      if (n.success) map.set(key, n.data);
+    }
+    return map;
+  }
+  const [
+    profile,
+    weekViews,
+    weekUnique,
+    monthViews,
+    monthUnique,
+    views,
+    unique,
+  ] = await Promise.all([
+    optional("me", "id,followers_count"),
+    pageMetric("page_media_view", "week"),
+    pageMetric("page_total_media_view_unique", "week"),
+    pageMetric("page_media_view", "days_28"),
+    pageMetric("page_total_media_view_unique", "days_28"),
+    postMetric("post_media_view"),
+    postMetric("post_total_media_view_unique"),
+  ]);
+  const follower = z
+    .object({ id: z.literal(id), followers_count: insightCount })
+    .safeParse(profile);
+  return {
+    asOf: new Date().toISOString(),
+    followers: follower.success ? follower.data.followers_count : null,
+    week: { views: weekViews, unique: weekUnique },
+    days_28: { views: monthViews, unique: monthUnique },
+    posts: posts.map((p) => ({
+      id: p.id,
+      published: p.published,
+      text: Array.from(p.text).slice(0, 5000).join(""),
+      link: p.link,
+      reactions: p.reactions,
+      comments: p.comments,
+      shares: p.shares,
+      views: views.get(p.id) ?? null,
+      unique: unique.get(p.id) ?? null,
+    })),
   };
 }

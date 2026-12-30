@@ -55,18 +55,24 @@ test(
       assert.equal(state.secret, undefined);
       assert.equal(state.page_id, null);
       assert.equal(state.post_grant, null);
+      assert.equal(state.insights_grant, null);
+      assert.equal(state.analytics, undefined);
       assert.equal(state.synced, null);
       assert.equal(state.feed, undefined);
       assert.equal(state.comment_threads, undefined);
       const commentsURL = base + "/api/hub?facebookThread=1_2&revision=" + state.revision;
       assert.equal((await fetch(commentsURL)).status, 401);
       assert.equal((await fetch(commentsURL, {headers: {cookie:creator}})).status, 409);
+      const analyticsURL = base + "/api/hub?facebookAnalytics=" + state.revision;
+      assert.equal((await fetch(analyticsURL)).status, 401);
+      assert.equal((await fetch(analyticsURL, { headers: { cookie: viewer } })).status, 409);
+      await call(admin, { action: "facebookAnalytics", pageId: "1", revision: state.revision }, 409);
       const feedURL = base + "/api/hub?facebookFeed=" + state.revision;
       assert.equal((await fetch(feedURL)).status, 401);
       assert.equal((await fetch(feedURL, {headers: { cookie: viewer }})).status, 409);
       await call(admin, { action: "facebookSync", pageId: "1", revision: state.revision }, 409);
       for (const member of [viewer, creator, reviewer]) {
-        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookComments", "facebookCheckReply", "facebookCheckBatch", "facebookReadReplies", "facebookSendReply", "facebookPublishPost", "facebookDisconnect"])
+        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookAnalytics", "facebookComments", "facebookCheckReply", "facebookCheckBatch", "facebookReadReplies", "facebookSendReply", "facebookPublishPost", "facebookDisconnect"])
           await call(member, { action }, 403);
       }
       await call(admin, { action: "facebookCheck", pageId: "1", revision: state.revision }, 409);

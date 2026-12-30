@@ -287,6 +287,15 @@ export async function GET(req: NextRequest) {
     const post = req.nextUrl.searchParams.get("facebookThread");
     if (post !== null)
       return json(await savedComments(c, post, req.nextUrl.searchParams.get("revision")));
+    if (req.nextUrl.searchParams.has("facebookAnalytics")) {
+      const { rows } = await c.query(
+        "SELECT analytics FROM facebook_connection WHERE slot=1 AND page_id IS NOT NULL AND revision::text=$1",
+        [req.nextUrl.searchParams.get("facebookAnalytics")],
+      );
+      if (!rows.length)
+        throw new Problem("Connection changed. Refresh the workspace.", 409);
+      return json({ report: rows[0].analytics });
+    }
     if (req.nextUrl.searchParams.has("facebookFeed")) {
       const { rows } = await c.query(
         "SELECT feed FROM facebook_connection WHERE slot=1 AND page_id IS NOT NULL AND revision::text=$1",
