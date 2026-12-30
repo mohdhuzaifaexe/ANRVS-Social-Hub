@@ -1,0 +1,140 @@
+.st,
+.st-panel,
+.st-pattern,
+.st-choice,
+.st-row,
+.st-list {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.st {
+  gap: 18px;
+}
+.st h2,
+.st h3 {
+  margin: 0;
+}
+.st .st-week {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.9fr) minmax(0, 2fr);
+  gap: 22px;
+}
+.st-list {
+  gap: 6px;
+}
+.st-list button {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  text-align: left;
+  gap: 8px;
+  align-items: center;
+  padding: 11px;
+  background: var(--quiet);
+  border: 1px solid transparent;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.st-list button[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--green);
+  border-color: var(--green);
+  box-shadow: inset 4px 0 var(--green);
+}
+.st-choice {
+  background: var(--quiet);
+  padding: clamp(14px, 2vw, 24px);
+  border-radius: 14px;
+}
+.st-caption {
+  padding: 16px;
+  background: var(--paper);
+  white-space: pre-wrap;
+  line-height: 1.65;
+  border-radius: 10px;
+  font-size: 17px;
+}
+.st-eyebrow,
+.st b {
+  color: var(--green);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.st-eyebrow {
+  font-size: 13px;
+}
+.st a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  color: var(--green);
+  font-size: 14px;
+}
+.st-row {
+  border-top: 1px solid var(--line);
+  gap: 5px;
+  padding-top: 10px;
+  line-height: 1.5;
+}
+.st-patterns {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.st-pattern .an-track {
+  margin-top: 6px;
+}
+.st-pattern summary {
+  cursor: pointer;
+  color: var(--green);
+  font-size: 14px;
+}
+.st-pattern details small {
+  display: block;
+  margin-top: 6px;
+}
+.an .st-toggle {
+  width: max-content;
+  max-width: 100%;
+  display: flex;
+}
+.st-toggle button {
+  min-width: 0;
+  white-space: normal;
+}
+@media (max-width: 1020px) {
+  .st .st-week,
+  .st-patterns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .st-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  }
+  .st-list button {
+    grid-template-columns: minmax(0, 1fr);
+    height: 100%;
+  }
+  .st-list svg {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .st-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .st-list button {
+    padding: 7px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .st-caption {
+    padding: 12px;
+    font-size: 16px;
+  }
+  .st-choice {
+    padding: 10px;
+  }
+}

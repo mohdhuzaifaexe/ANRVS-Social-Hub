@@ -336,3 +336,14 @@ Apply after ANRVS-016. This update uses the existing Analytics report, team role
 - **Post comparison** compares the lifetime interactions of posts published in adjacent 7-day or 28-day IST windows, applying the same filters to both. Older posts have had longer to accumulate interactions. The difference is hidden if coverage may be incomplete, counts are missing or a window has no matching posts.
 - **Follower history** keeps the last available count on each refresh day in IST for up to 90 days, starting with the previous snapshot when available. The selected period shows the change between the first and last observed dates. Missing days are skipped. Refresh on at least two different days to see growth.
 - The report, local labels and history stay with the same Page across refreshes and reconnections. **Disconnect** clears them. No automatic sync or Facebook publishing occurs from Analytics.
+
+## Facebook content strategy (ANRVS-018)
+
+Open **Analytics → Content strategy** after the first analytics refresh. The tab uses the whole saved report (up to 100 posts), independently of Performance filters. It needs no extra permissions, database changes or external AI service. Refresh analytics to include new Facebook posts.
+
+- **Seven-day Facebook plan** starts tomorrow in IST. Select a day to preview an editable Hindi question or open the calendar. Existing unshared Facebook posts with a planned date reserve that day. The suggestions rotate stations and topics and skip matching captions in the report and Hub Facebook posts after ignoring links, hashtags, punctuation and case.
+- **Station coverage** prioritizes fewer plans in the next seven days, then fewer other open posts, fewer reported posts in the last 28 days and older mentions. A multi-station post counts for each relevant station and once in the topic and timing analysis. Limited report history can understate coverage.
+- **Follow-up ideas** link to high-interaction examples. Tanda–Basti and Tanda–Katehari route matches are caption estimates. They leave project labels unchanged. Check sources before making factual claims.
+- **Topics and publishing times** compare median lifetime interactions by topic, weekday and six-hour IST window. Only posts at least 24 hours old at refresh with complete reaction, comment and share counts qualify. A group needs at least three qualifying posts for a ranking. Post age and audience differences affect these comparisons. They cannot predict future reach.
+
+Choose **Use as draft** to open the editor, then **Save draft** to keep the post. Use **Plan post** separately to set a date. Suggestions can change as drafts, plans and analytics change. This tab never schedules or publishes automatically.

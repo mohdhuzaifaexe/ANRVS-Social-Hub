@@ -1,5 +1,6 @@
 "use client";
 
+import { StrategyBoard } from "./strategy";
 import { useEffect, useState } from "react";
 import {
   BarChart3,
@@ -21,7 +22,7 @@ import {
   type Stat,
   type AnalyticsSnapshot,
 } from "../lib/analytics";
-import type { Desk } from "../lib/desk";
+import type { Desk, Draft } from "../lib/desk";
 
 const num = (n: number | null | undefined) =>
   n == null ? "—" : n.toLocaleString("en-IN");
@@ -404,6 +405,9 @@ function Labels({
 }
 
 export function Analytics({
+  now,
+  compose,
+  calendar,
   desk,
   busy,
   accounts,
@@ -414,6 +418,9 @@ export function Analytics({
   busy: boolean;
   accounts: () => void;
   refresh: () => Promise<unknown>;
+  now: number;
+  compose: (draft: Draft) => void;
+  calendar: (day: string) => void;
   classify: (post: string, label: PostLabel | null) => Promise<unknown>;
 }) {
   const fb = desk.facebook;
@@ -426,6 +433,7 @@ export function Analytics({
   const [days, period] = useState<7 | 28>(28);
   const [station, filter] = useState("*");
   const [project, choose] = useState("*");
+  const [strategy, showStrategy] = useState(false);
   const [archive, showAll] = useState(false);
   function reset() {
     filter("*");
@@ -515,21 +523,27 @@ export function Analytics({
           </small>
         </div>
         <div className="an-tools">
-          <div className="an-period" aria-label="Reporting period" role="group">
-            {([7, 28] as const).map((d) => (
-              <button
-                key={d}
-                aria-pressed={days === d}
-                onClick={() => {
-                  period(d);
-                  reset();
-                  showAll(false);
-                }}
-              >
-                {d} days
-              </button>
-            ))}
-          </div>
+          {!strategy && (
+            <div
+              className="an-period"
+              aria-label="Reporting period"
+              role="group"
+            >
+              {([7, 28] as const).map((d) => (
+                <button
+                  key={d}
+                  aria-pressed={days === d}
+                  onClick={() => {
+                    period(d);
+                    reset();
+                    showAll(false);
+                  }}
+                >
+                  {d} days
+                </button>
+              ))}
+            </div>
+          )}
           {canSync && (
             <button
               className="primary"
@@ -552,6 +566,20 @@ export function Analytics({
           )}
         </div>
       </div>
+      {report && (
+        <div
+          className="an-period st-toggle"
+          role="group"
+          aria-label="Analytics view"
+        >
+          <button aria-pressed={!strategy} onClick={() => showStrategy(false)}>
+            Performance
+          </button>
+          <button aria-pressed={strategy} onClick={() => showStrategy(true)}>
+            Content strategy
+          </button>
+        </div>
+      )}
       {(!fb.ready ||
         fb.status !== "Verified" ||
         fb.insights_grant !== true) && (
@@ -584,6 +612,15 @@ export function Analytics({
             This check does not publish anything or change your inbox.
           </small>
         </section>
+      ) : strategy ? (
+        <StrategyBoard
+          report={report}
+          desk={desk}
+          now={now}
+          compose={compose}
+          calendar={calendar}
+          busy={busy}
+        />
       ) : (
         <>
           <div className="an-kpis">

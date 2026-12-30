@@ -977,6 +977,12 @@ export default function Home() {
           </div>
         ) : page === 11 ? (
           <Analytics
+            now={now}
+            compose={setDraft}
+            calendar={(day) => {
+              go(7);
+              setFocus({ day });
+            }}
             desk={desk}
             busy={busy}
             accounts={() => go(10)}
