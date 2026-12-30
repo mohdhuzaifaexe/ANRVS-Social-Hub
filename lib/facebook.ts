@@ -98,14 +98,14 @@ function readGraph(
   const feed = /^\d{1,32}\/published_posts$/.test(path);
   const comments = /^\d{1,32}(?:_\d{1,32})?\/comments$/.test(path);
   if (!feed && !comments && path !== "me" && path !== "me/accounts")
-    idSchema.parse(path);
+    postId.parse(path);
   const url = new URL("https://graph.facebook.com/v27.0/" + path);
   url.searchParams.set("fields", fields);
   if (path === "me/accounts") url.searchParams.set("limit", "100");
   if (feed) url.searchParams.set("limit", "25");
   if (comments) {
     url.searchParams.set("limit", "50");
-    if (fields !== replyFields) {
+    if (fields !== replyFields && fields !== previewFields) {
       url.searchParams.set("filter", "toplevel");
       url.searchParams.set("order", "reverse_chronological");
     }
@@ -417,12 +417,15 @@ async function publishedPosts(
 // A separate, explicit read for one cached comment. Never persist the reply
 // payload, names, actor IDs or paging URLs. Missing authors prove nothing.
 const replyFields = "from{id},is_private";
+const previewFields = "from{id},is_private,message";
 const replyList = z.object({
+  paging: z.object({ next: z.string().optional() }).optional(),
   data: z
     .array(
       z.object({
         from: z.object({ id: idSchema.nullish() }).nullish(),
         is_private: z.boolean().nullish(),
+        message: z.string().nullish(),
       }),
     )
     .max(50),
@@ -433,12 +436,23 @@ async function probeReplies(
   access: string,
   read: ReadGraph,
   deadline: number,
+  requireComplete = false,
 ) {
   try {
     const result = replyList.safeParse(
       await read(comment + "/comments", replyFields, access, deadline),
     );
     if (!result.success) throw transient();
+    if (
+      requireComplete &&
+      (result.data.paging?.next ||
+        result.data.data.length === 50 ||
+        result.data.data.some((r) => !r.from?.id && r.is_private !== true))
+    )
+      throw new PageError(
+        "Incomplete reply list. Check on Facebook and use manual sharing.",
+        409,
+      );
     return {
       checked: new Date().toISOString(),
       found: result.data.data.some(
@@ -446,12 +460,22 @@ async function probeReplies(
       ),
     };
   } catch (e) {
-    if (e instanceof PageError && e.denied && e.status === 400) throw e;
+    if (
+      e instanceof PageError &&
+      (e.status === 409 || (e.denied && e.status === 400))
+    )
+      throw e;
     throw new PageError(
       "Could not verify this reply. Open View comment and check Facebook. Any previous result is unchanged.",
       e instanceof PageError && e.status === 403 ? 403 : 502,
     );
   }
+}
+
+function containsContact(text: string) {
+  return /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
+    text,
+  );
 }
 
 const commentList = z.object({
@@ -508,10 +532,7 @@ async function readComments(
     if (!Number.isFinite(created.valueOf()) || text.includes(access))
       throw transient();
     // Conservative whole-message suppression, before writing any text to the DB.
-    const hidden =
-      /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
-        text,
-      );
+    const hidden = containsContact(text);
     const truncated = !hidden && text.length > 3000;
     const comment = {
       id: row.id,
@@ -600,6 +621,8 @@ export async function facebookAction(
       "facebookSync",
       "facebookComments",
       "facebookCheckReply",
+      "facebookReadReplies",
+      "facebookCheckBatch",
       "facebookDisconnect",
     ])
     .parse(input.action);
@@ -677,17 +700,23 @@ export async function facebookAction(
         "Local connection removed. Manage remaining permissions in Facebook.",
     };
   }
-  const post =
-    action === "facebookComments" || action === "facebookCheckReply"
-      ? postId.parse(input.postId)
-      : null;
+  const post = [
+    "facebookComments",
+    "facebookCheckReply",
+    "facebookReadReplies",
+    "facebookCheckBatch",
+  ].includes(action)
+    ? postId.parse(input.postId)
+    : null;
   if (post && !row.feed?.some((item: FacebookPost) => item.id === post))
     throw new PageError("Select a post from the current Facebook feed.", 409);
   const snapshot: CommentThread | undefined = post
     ? row.comment_threads?.[post]
     : undefined;
   const target =
-    action === "facebookCheckReply" ? postId.parse(input.commentId) : null;
+    action === "facebookCheckReply" || action === "facebookReadReplies"
+      ? postId.parse(input.commentId)
+      : null;
   const current = target
     ? snapshot?.comments.find((c) => c.id === target)
     : undefined;
@@ -696,6 +725,18 @@ export async function facebookAction(
       "Comments changed. Refresh the workspace and try again.",
       409,
     );
+  const batch =
+    action === "facebookCheckBatch"
+      ? z.array(postId).min(1).max(4).parse(input.commentIds)
+      : null;
+  if (
+    batch &&
+    (!snapshot ||
+      snapshot.synced !== input.synced ||
+      new Set(batch).size !== batch.length ||
+      batch.some((key) => !snapshot.comments.some((entry) => entry.id === key)))
+  )
+    throw new PageError("Comments changed. Refresh before checking.", 409);
   let name: string;
   let access: string;
   try {
@@ -715,8 +756,42 @@ export async function facebookAction(
   if (post) {
     // The connection lock also serializes feed replacement and disconnect.
     // Updating one thread leaves the feed revision and other open threads valid.
+    if (action === "facebookReadReplies" && target) {
+      const replies = replyList.safeParse(
+        await read(target + "/comments", previewFields, access, deadline),
+      );
+      if (!replies.success) throw transient();
+      // Only display explicitly public replies by this Page. Never cache the text.
+      const messages = replies.data.data
+        .filter((r) => r.from?.id === id && r.is_private === false)
+        .map((r) => {
+          const body = r.message?.trim() || "[No text available]";
+          if (body.includes(access) || containsContact(body))
+            return "[Possible private details hidden]";
+          return body.length > 3000 ? body.slice(0, 2999) + "…" : body;
+        });
+      return { messages };
+    }
     let thread: CommentThread;
-    if (target && current && snapshot) {
+    let checked = 0;
+    if (batch && snapshot) {
+      const results = await Promise.allSettled(
+        batch.map((key) => probeReplies(id, key, access, read, deadline)),
+      );
+      const denied = results.find(
+        (r) => r.status === "rejected" && r.reason?.denied,
+      );
+      if (denied?.status === "rejected") throw denied.reason;
+      thread = {
+        synced: snapshot.synced,
+        comments: snapshot.comments.map((entry) => {
+          const result = results[batch.indexOf(entry.id)];
+          if (result?.status !== "fulfilled") return entry;
+          checked++;
+          return { ...entry, replyCheck: result.value };
+        }),
+      };
+    } else if (target && current && snapshot) {
       const replyCheck = await probeReplies(id, target, access, read, deadline);
       thread = {
         synced: snapshot.synced,
@@ -739,6 +814,12 @@ export async function facebookAction(
       "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb),name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp() WHERE slot=1",
       [post, JSON.stringify(thread), name],
     );
+    if (batch) {
+      await event(
+        "checked Facebook replies · " + checked + " of " + batch.length,
+      );
+      return { checked };
+    }
     if (target) {
       await event("checked for a Facebook Page reply");
       return { replyChecked: true };
@@ -789,4 +870,275 @@ export async function facebookAction(
   );
   await event("verified Facebook Page · " + name);
   return { message: "Facebook Page identity verified." };
+}
+
+// ANRVS-014. One explicit public write. All other Graph operations stay GET-only.
+type Receipt = { id: string } | { rejected: true } | null;
+
+export async function postPageReply(
+  comment: string,
+  text: string,
+  access: string,
+  send: typeof fetch = fetch,
+): Promise<Receipt> {
+  const url =
+    "https://graph.facebook.com/v27.0/" + postId.parse(comment) + "/comments";
+  const body = new URLSearchParams({ message: text });
+  if (process.env.META_APP_SECRET)
+    body.set(
+      "appsecret_proof",
+      createHmac("sha256", process.env.META_APP_SECRET)
+        .update(access)
+        .digest("hex"),
+    );
+  const response = await send(url, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + access },
+    body,
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(12000),
+  });
+  const data = await response.json();
+  if (
+    response.ok &&
+    !data?.error &&
+    postId.safeParse(data?.id).success &&
+    data.id !== comment &&
+    !data.id.includes(access)
+  )
+    return { id: data.id };
+  // Only an explicit validation/permission rejection is eligible for a new attempt.
+  if (
+    [400, 401, 403].includes(response.status) &&
+    data?.id == null &&
+    [10, 100, 102, 190, 200, 283].includes(data?.error?.code) &&
+    !data.error.is_transient
+  )
+    return { rejected: true };
+  return null;
+}
+
+const sendRequest = z
+  .object({
+    action: z.literal("facebookSendReply"),
+    id: z.number().int().positive(),
+    revision: z.number().int().positive(),
+    pageId: idSchema,
+    pageRevision: z.number().int().positive(),
+    confirmed: z.literal(true),
+  })
+  .strict();
+
+const liveComment = z.object({
+  id: postId,
+  message: z.string(),
+  can_comment: z.literal(true),
+  is_private: z.literal(false),
+});
+
+// Enter inside db()'s transaction. Commit a durable guard BEFORE contacting
+// the write endpoint, then re-lock and re-authorize in the next transaction.
+// A rollback after dispatch must never enable replay.
+export async function sendFacebookReply(
+  c: PoolClient,
+  me: Member,
+  input: unknown,
+  reauthorize: () => Promise<Member>,
+  read: ReadGraph = readGraph,
+  post: (
+    comment: string,
+    text: string,
+    access: string,
+  ) => Promise<Receipt> = postPageReply,
+) {
+  if (me.role !== "Admin")
+    throw new PageError("Only local admins can publish replies.", 403);
+  const parsed = sendRequest.safeParse(input);
+  if (!parsed.success)
+    throw new PageError("Confirm one approved reply and its Page.");
+  const { id, revision, pageId, pageRevision } = parsed.data;
+  const lock = async (reserved: boolean) => {
+    const fb = (
+      await c.query("SELECT * FROM facebook_connection WHERE slot=1 FOR UPDATE")
+    ).rows[0];
+    const item = (
+      await c.query("SELECT * FROM items WHERE id=$1 FOR UPDATE", [id])
+    ).rows[0];
+    if (
+      fb?.page_id !== pageId ||
+      fb.status !== "Verified" ||
+      fb.revision !== pageRevision
+    )
+      throw new PageError(
+        "Refresh and verify the connected Page before sending.",
+        409,
+      );
+    if (
+      !item ||
+      item.state !== "Approved" ||
+      item.kind !== "Reply" ||
+      item.platform !== "Facebook" ||
+      !item.facebook_comment ||
+      item.permalink ||
+      item.revision !== revision + Number(reserved) ||
+      item.facebook_reply_id ||
+      (reserved
+        ? item.facebook_delivery !== "Unconfirmed"
+        : item.facebook_delivery != null &&
+          item.facebook_delivery !== "Rejected")
+    )
+      throw new PageError(
+        "Refresh this reply. Only an unsent, approved Facebook comment reply can be sent.",
+        409,
+      );
+    const [page, postKey, target] = item.facebook_comment.split(":");
+    const thread: CommentThread | undefined = fb.comment_threads?.[postKey];
+    const original = thread?.comments.find((row) => row.id === target);
+    if (
+      page !== pageId ||
+      !postId.safeParse(target).success ||
+      !fb.feed.some((p: FacebookPost) => p.id === postKey) ||
+      !original?.text ||
+      original.text !== item.incoming ||
+      original.hidden ||
+      original.truncated
+    )
+      throw new PageError(
+        "Sync comments. The original must be current, complete and visible.",
+        409,
+      );
+    if (original.replyCheck?.found)
+      throw new PageError(
+        "Page already replied. Check Facebook before any manual follow-up.",
+        409,
+      );
+    if (!item.body?.trim() || containsContact(item.body))
+      throw new PageError(
+        "Check the approved text for private contact details before sharing.",
+        409,
+      );
+    return {
+      item,
+      target,
+      postKey,
+      thread: thread!,
+      access: unseal(pageId, fb.secret),
+    };
+  };
+  const first = await lock(false);
+  const deadline = Date.now() + 12000;
+  await verify(pageId, first.access, read, deadline);
+  const original = liveComment.safeParse(
+    await read(
+      first.target,
+      "id,message,can_comment,is_private",
+      first.access,
+      deadline,
+    ),
+  );
+  if (
+    !original.success ||
+    original.data.id !== first.target ||
+    original.data.message.trim() !== first.item.incoming
+  )
+    throw new PageError(
+      "Facebook comment changed or replies are unavailable. Check the original.",
+      409,
+    );
+  if (
+    (
+      await probeReplies(
+        pageId,
+        first.target,
+        first.access,
+        read,
+        deadline,
+        true,
+      )
+    ).found
+  )
+    throw new PageError(
+      "Page already replied. Recheck Page reply in the inbox before following up.",
+      409,
+    );
+
+  const log = async (label: string) => {
+    await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
+      me.id,
+      id,
+      label,
+    ]);
+  };
+  await c.query(
+    "UPDATE items SET facebook_delivery='Unconfirmed',revision=revision+1,updated=clock_timestamp() WHERE id=$1",
+    [id],
+  );
+  await log("requested a public Facebook reply");
+  await c.query("COMMIT");
+  await c.query("BEGIN");
+  const actor = await reauthorize();
+  if (actor.id !== me.id || actor.role !== "Admin")
+    throw new PageError("Sign in again.", 403);
+  const { item, target, postKey, thread, access } = await lock(true);
+  if (
+    item.body !== first.item.body ||
+    item.incoming !== first.item.incoming ||
+    item.facebook_comment !== first.item.facebook_comment ||
+    access !== first.access ||
+    thread.synced !== first.thread.synced ||
+    Date.now() > deadline
+  )
+    throw new PageError(
+      "Context changed during confirmation. Verify on Facebook before manual sharing.",
+      409,
+    );
+  let receipt: Receipt;
+  try {
+    receipt = await post(target, item.body, access);
+  } catch {
+    receipt = null;
+  }
+  if (!receipt) {
+    await log("could not confirm Facebook delivery");
+    return {
+      id,
+      connectionError:
+        "Delivery unconfirmed. Check Facebook before sharing manually. Resending is blocked.",
+    };
+  }
+  if ("rejected" in receipt) {
+    await c.query(
+      "UPDATE items SET facebook_delivery='Rejected',revision=revision+1,updated=clock_timestamp() WHERE id=$1",
+      [id],
+    );
+    await log("Facebook rejected a reply");
+    return {
+      id,
+      connectionError:
+        "Meta rejected the reply. Check pages_manage_engagement, Page access and text, then reconnect if needed.",
+    };
+  }
+  const [, postPart] = postKey.split("_");
+  const link =
+    "https://www.facebook.com/" +
+    pageId +
+    "/posts/" +
+    (postPart || postKey) +
+    "?comment_id=" +
+    target.split("_").pop() +
+    "&reply_comment_id=" +
+    receipt.id.split("_").pop();
+  await c.query(
+    "UPDATE items SET state='Shared',facebook_delivery='Sent',facebook_reply_id=$2,permalink=$3,revision=revision+1,updated=clock_timestamp() WHERE id=$1",
+    [id, receipt.id, link],
+  );
+  const entry = thread.comments.find((row) => row.id === target)!;
+  entry.replyCheck = { found: true, checked: new Date().toISOString() };
+  await c.query(
+    "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb) WHERE slot=1",
+    [postKey, JSON.stringify(thread)],
+  );
+  await log("published a reply on Facebook");
+  return { id, message: "Facebook confirmed the public reply. Link saved." };
 }

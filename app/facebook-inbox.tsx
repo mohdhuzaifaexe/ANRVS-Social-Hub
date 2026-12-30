@@ -71,6 +71,21 @@ export function FacebookInbox({
   const [retry, setRetry] = useState(0);
   const [query, search] = useState("");
   const [filter, choose] = useState<Filter>("All");
+  const [batch, setBatch] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [reading, setReading] = useState("");
+  const [preview, setPreview] = useState<{ id: string; messages: string[] }>();
+  const active = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      active.current?.abort();
+    },
+    [],
+  );
+  useEffect(() => {
+    setPreview(undefined);
+  }, [thread?.synced]);
+  const locked = !!checking || !!reading || batch || running;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -102,6 +117,104 @@ export function FacebookInbox({
     void load();
     return () => controller.abort();
   }, [post.id, fb, retry]);
+
+  async function readPage(
+    fields: Record<string, unknown>,
+    signal: AbortSignal,
+  ) {
+    const response = await fetch("/api/hub", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        ...fields,
+        pageId: fb.page_id,
+        revision: fb.revision,
+        postId: post.id,
+        synced: thread?.synced,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok || result.connectionError)
+      throw Error(
+        result.error || result.connectionError || "Refresh the workspace.",
+      );
+    return result;
+  }
+
+  async function checkAll() {
+    if (!thread || locked || active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBatch(true);
+    setFailed(undefined);
+    setPreview(undefined);
+    setSyncError("");
+    const ids = thread.comments.map((c) => c.id);
+    let checked = 0,
+      done = 0;
+    try {
+      for (; done < ids.length && !controller.signal.aborted;) {
+        setProgress(`Checking Page replies · ${done} of ${ids.length}`);
+        const commentIds = ids.slice(done, done + 4);
+        const result = await readPage(
+          { action: "facebookCheckBatch", commentIds },
+          controller.signal,
+        );
+        checked += result.checked;
+        done += commentIds.length;
+        if (!result.checked) break;
+      }
+      setProgress(
+        `Checked ${checked} of ${ids.length} comments.` +
+          (checked < ids.length
+            ? " Other results may be older. Check those comments individually."
+            : ""),
+      );
+    } catch (e) {
+      setProgress(
+        (controller.signal.aborted
+          ? "Stopped."
+          : e instanceof Error
+            ? e.message
+            : "Could not finish checking replies.") +
+          ` Checked ${checked} of ${ids.length}. Refresh to see saved results.`,
+      );
+    } finally {
+      active.current = null;
+      setBatch(false);
+      setRetry((value) => value + 1);
+    }
+  }
+
+  async function showReplies(id: string) {
+    if (locked || active.current) return;
+    setPreview(undefined);
+    if (preview?.id === id) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setReading(id);
+    setFailed(undefined);
+    try {
+      const result = await readPage(
+        { action: "facebookReadReplies", commentId: id },
+        controller.signal,
+      );
+      if (!controller.signal.aborted)
+        setPreview({ id, messages: result.messages });
+    } catch (e) {
+      setFailed({
+        id,
+        message:
+          e instanceof Error
+            ? e.message
+            : "Open View comment to read the thread.",
+      });
+    } finally {
+      active.current = null;
+      setReading("");
+    }
+  }
 
   const linked = new Map(
     desk.items
@@ -152,7 +265,7 @@ export function FacebookInbox({
         <h2 tabIndex={-1} ref={heading}>
           Comments inbox
         </h2>
-        <button disabled={running} onClick={() => select("")}>
+        <button disabled={locked} onClick={() => select("")}>
           <ArrowLeft size={17} /> Back to feed
         </button>
       </div>
@@ -160,7 +273,7 @@ export function FacebookInbox({
         <label>
           Facebook post
           <select
-            disabled={running}
+            disabled={locked}
             value={post.id}
             onChange={(e) => select(e.target.value)}
           >
@@ -187,11 +300,13 @@ export function FacebookInbox({
             <button
               className="primary"
               disabled={
-                busy || running || !fb.ready || fb.status === "Reconnect"
+                busy || locked || !fb.ready || fb.status === "Reconnect"
               }
               onClick={async () => {
                 setFailed(undefined);
                 setSyncError("");
+                setProgress("");
+                setPreview(undefined);
                 setRunning(true);
                 try {
                   setSyncError((await syncComments(post.id)) || "");
@@ -205,9 +320,32 @@ export function FacebookInbox({
             </button>
           )}
         </div>
+        {canSync && thread && thread.comments.length > 0 && (
+          <div className="fb-feed-top">
+            {batch ? (
+              <button onClick={() => active.current?.abort()}>
+                Stop checking
+              </button>
+            ) : (
+              <button
+                disabled={
+                  busy || locked || !fb.ready || fb.status === "Reconnect"
+                }
+                onClick={checkAll}
+              >
+                <RefreshCw size={16} /> Check all Page replies (
+                {thread.comments.length})
+              </button>
+            )}
+            <small role="status">
+              {progress ||
+                "Checks all saved comments on this post. Nothing is sent."}
+            </small>
+          </div>
+        )}
         <small>
           Local admins can import up to 50 recent top-level comments for the
-          whole team. Replied means a teammate recorded a shared link. Check
+          whole team. Replied means a confirmed send or a recorded link. Check
           Page reply looks at up to 50 visible replies on one comment. A match
           is separate from team approval. Verify on Facebook before posting.
         </small>
@@ -355,12 +493,12 @@ export function FacebookInbox({
                         className="text"
                         disabled={
                           busy ||
-                          !!checking ||
-                          running ||
+                          locked ||
                           !fb.ready ||
                           fb.status === "Reconnect"
                         }
                         onClick={async () => {
+                          setPreview(undefined);
                           setChecking(comment.id);
                           setFailed(undefined);
                           try {
@@ -384,6 +522,48 @@ export function FacebookInbox({
                     )}
                   </div>
                 )}
+                {canSync && pageReply && (
+                  <div className="fb-reply-preview">
+                    <button
+                      disabled={
+                        busy || locked || !fb.ready || fb.status === "Reconnect"
+                      }
+                      aria-expanded={preview?.id === comment.id}
+                      onClick={() => showReplies(comment.id)}
+                    >
+                      {reading === comment.id
+                        ? "Loading…"
+                        : preview?.id === comment.id
+                          ? "Hide Page replies"
+                          : "Read Page replies"}
+                    </button>
+                    {preview?.id === comment.id && (
+                      <div>
+                        <small>
+                          Public replies from {fb.name} · up to 50 replies
+                          checked · text not saved
+                        </small>
+                        {preview.messages.length ? (
+                          preview.messages.map((text, i) => (
+                            <p key={i} dir="auto">
+                              {text}
+                            </p>
+                          ))
+                        ) : (
+                          <p>
+                            No public reply text available. Select View comment
+                            to verify.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {item?.facebook_delivery === "Unconfirmed" && (
+                  <small className="fb-warning">
+                    Delivery unconfirmed. Check Facebook before replying.
+                  </small>
+                )}
                 {failed?.id === comment.id && (
                   <small role="alert" className="fb-warning">
                     {failed.message}
@@ -404,14 +584,17 @@ export function FacebookInbox({
                     )}
                   </small>
                   {item ? (
-                    <button disabled={busy} onClick={() => open(item)}>
+                    <button
+                      disabled={busy || locked}
+                      onClick={() => open(item)}
+                    >
                       Open reply
                     </button>
                   ) : (
                     comment.text &&
                     desk.me.role !== "Viewer" && (
                       <button
-                        disabled={busy}
+                        disabled={busy || locked}
                         onClick={() => {
                           if (
                             pageReply &&

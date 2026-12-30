@@ -149,3 +149,9 @@ ALTER TABLE facebook_connection
 ALTER TABLE items ADD COLUMN IF NOT EXISTS facebook_comment text;
 CREATE UNIQUE INDEX IF NOT EXISTS items_facebook_comment ON items(facebook_comment)
  WHERE facebook_comment IS NOT NULL;
+
+-- ANRVS-014. A durable send attempt survives a crash or connection reset.
+ALTER TABLE items
+ ADD COLUMN IF NOT EXISTS facebook_delivery text
+   CHECK (facebook_delivery IN ('Unconfirmed','Rejected','Sent')),
+ ADD COLUMN IF NOT EXISTS facebook_reply_id text;

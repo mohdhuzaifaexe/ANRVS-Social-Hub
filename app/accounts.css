@@ -324,3 +324,44 @@
 .fb-comment details p {
   padding-top: 10px;
 }
+
+.fb-delivery,
+.fb-reply-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fb-delivery,
+.fb-reply-preview > div {
+  width: 100%;
+  background: var(--quiet);
+  padding: 14px;
+  border-radius: 12px;
+  border-left: 3px solid var(--green);
+}
+.fb-delivery label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.5;
+}
+.fb-delivery input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+.fb-delivery p,
+.fb-reply-preview p {
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+.fb-reply-preview p + p {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}

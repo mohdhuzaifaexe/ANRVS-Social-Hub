@@ -446,6 +446,32 @@ export function analyzeComment(input: string) {
     );
   const question = asks || timing || (approval && !claim && !complaint);
   const evidence = doubt || proof || claim;
+  const stop =
+    /ठहराव|स्टॉपेज|रुकेगी|\b(?:stoppage|halt|rukegi|th[ae](?:ha?)?raa?[wvo])\b/iu.test(c);
+  // Keep requests distinct from announcements, denials and questions about dates.
+  const wantsStop =
+    stop && !evidence && !question && !approval && !complaint &&
+    /चाहिए|चाहिये|मांग|माँग|कृपया|\b(?:chahiye|chahie|chahiyeh|chaiye|maang|please|request)\b/iu.test(c) &&
+    !/नहीं|मत करो|विरोध|\b(?:nahi|nahin|nhi|not|against|avoid)\b/iu.test(c);
+  if (wantsStop) {
+    const doubleLine =
+      /दोहरीकरण|दूसरी (?:रेल )?लाइन|डबल लाइन|\b(?:2|do|double|second)\s*(?:railway |rail )?lines?\b/iu.test(c);
+    const mariahu = /मड़?ियाह[ूु][ँं]?|\b(?:mariahu|mariyahu|mariahun|mariyahun)\b/iu.test(c);
+    const place = mariahu ? "मड़ियाहूँ स्टेशन पर " : "";
+    const extra = doubleLine ? " और दूसरी रेल लाइन" : "";
+    const detail = /[0-9०-९]{5}/u.test(c)
+      ? " इस ठहराव से किन यात्रियों को सबसे अधिक सुविधा मिलेगी?"
+      : " कृपया उन ट्रेनों के नाम या नंबर बताएं जिनका ठहराव आप चाहते हैं।";
+    return {
+      tone: "Neutral",
+      intent: "Stoppage request",
+      reply: place + "ट्रेनों के ठहराव" + extra + " की मांग उठाने के लिए धन्यवाद।" + detail,
+      sensitive,
+      question,
+      evidence,
+      multiple: doubleLine,
+    };
+  }
   const tone = doubt
     ? "Negative"
     : complaint
@@ -486,9 +512,6 @@ export function analyzeComment(input: string) {
     /सीधे|सीधी|सीधा|गाड़ि|गाड़ी|यात्री सेवा|ट्रेन|मेमू|\b(?:direct|seedhi|sidhi|train|memu|passenger)\b/iu.test(
       c,
     );
-  const stop = /ठहराव|स्टॉपेज|रुकेगी|\b(?:stoppage|halt|rukegi|thehrav)\b/iu.test(
-    c,
-  );
   const facilities = topics
     .filter(([re, t]) => re.test(c) && Object.hasOwn(facilityReplies, t[2]))
     .map(([, t]) => t[2]);

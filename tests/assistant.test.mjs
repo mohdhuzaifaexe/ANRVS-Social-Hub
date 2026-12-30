@@ -201,3 +201,26 @@ test("a denied rumour is not a complaint, missing facilities and train dates rem
   assert.doesNotMatch(water.reply, /ट्रेन/);
   assert.equal(analyzeComment("क्या बता सकते हैं ट्रेन कब चलेगी?").multiple, false);
 });
+
+test("Hinglish requests for a halt and a second line ask for train details", () => {
+  const result = analyzeComment(
+    "Jaunpur jaction se Mariahu railway station par thahraw hona chahiye sabhi jagah se safar karte hai log Mariahu railway station ko 2line lena chahiye tha DRM sir please",
+  );
+  assert.equal(result.intent, "Stoppage request");
+  assert.equal(result.multiple, true);
+  assert.match(result.reply, /मड़ियाहूँ.*ठहराव.*दूसरी रेल लाइन/);
+  assert.match(result.reply, /नाम या नंबर/);
+  assert.doesNotMatch(result.reply, /मंज़ूर|पहुंचा|अकबरपुर|क्या सुधार/);
+  const numbered = analyzeComment("मड़ियाहूँ में 12591 का ठहराव चाहिए");
+  assert.match(numbered.reply, /मड़ियाहूँ/);
+  assert.doesNotMatch(numbered.reply, /नंबर|दूसरी रेल लाइन/);
+  assert.match(analyzeComment("Malipur par thaharav chahiye").reply, /ठहराव/);
+  assert.doesNotMatch(analyzeComment("Malipur par thaharav chahiye").reply, /मड़ियाहूँ/);
+});
+
+test("negation, evidence, timing and privacy take precedence over a halt request", () => {
+  for (const c of ["ठहराव नहीं चाहिए", "thahraw nahi chahiye", "ठहराव कब होगा please?", "ठहराव की मंजूरी मिल गई, सबूत चाहिए"])
+    assert.notEqual(analyzeComment(c).intent, "Stoppage request");
+  assert.equal(analyzeComment("ठहराव चाहिए PNR 1234567890").intent, "Privacy");
+  assert.equal(analyzeComment("ठहराव चाहिए पर सब झूठ है").intent, "Skepticism");
+});

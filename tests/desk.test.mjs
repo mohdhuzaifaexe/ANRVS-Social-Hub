@@ -9,6 +9,7 @@ import {
   topicDraft,
   estimateX,
   isBuiltInStation,
+  canReopenFacebookReply,
 } from "../lib/desk.ts";
 
 test("six distinct station ideas and editable platform variants", () => {
@@ -158,4 +159,25 @@ test("standard X estimate covers Hindi, composed text, links and grouped emoji",
   assert.equal(estimateX("e\u0301"), 1);
   assert.equal(estimateX("🚆👨‍👩‍👧‍👦"), 4);
   assert.equal(estimateX("A https://example.org/a/long/source/path"), 25);
+});
+
+test("only the writer can withdraw approval on an unsent linked Facebook reply", () => {
+  const item = {
+    kind: "Reply",
+    platform: "Facebook",
+    state: "Approved",
+    author: 7,
+    facebook_comment: "3:3_1:1_2",
+  };
+  const author = { id: 7, role: "Creator" };
+  assert.ok(canReopenFacebookReply(item, author));
+  assert.ok(canReopenFacebookReply({ ...item, facebook_delivery: "Rejected" }, author));
+  assert.equal(canReopenFacebookReply(item, { id: 7, role: "Viewer" }), false);
+  assert.equal(canReopenFacebookReply(item, { id: 9, role: "Admin" }), false);
+  for (const change of [
+    { state: "Shared" }, { state: "In review" }, { state: "Draft" },
+    { facebook_delivery: "Unconfirmed" }, { facebook_delivery: "Sent" },
+    { permalink: "https://facebook.com/test" }, { facebook_reply_id: "1_3" },
+    { facebook_comment: null }, { kind: "Post" }, { platform: "X" },
+  ]) assert.equal(canReopenFacebookReply({ ...item, ...change }, author), false);
 });

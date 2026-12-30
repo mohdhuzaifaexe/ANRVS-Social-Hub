@@ -15,6 +15,7 @@ import { Versions, VersionEditor, CaptionHint } from "./versions";
 import { Assistant, DraftChecks, ReplyHelp } from "./assistant";
 import { adaptCaption } from "../lib/assistant";
 import { indiaDay } from "../lib/calendar";
+import { FacebookDelivery } from "./facebook-delivery";
 import { Accounts } from "./accounts";
 import { Team } from "./team";
 import {
@@ -53,6 +54,7 @@ import {
   Search,
 } from "lucide-react";
 import {
+  canReopenFacebookReply,
   facebookCommentLink,
   promptFor,
   platforms,
@@ -322,6 +324,7 @@ export default function Home() {
             ? "Two drafts created"
             : "Platform draft created",
         edit: "Changes saved",
+        reopenReply: "Back in Draft. Edit and submit for a new review.",
         submit: "Sent for review",
         approve: "Approved",
         return: "Changes requested",
@@ -341,7 +344,9 @@ export default function Home() {
     } catch (e) {
       const message = e instanceof Error ? e.message : "Please retry.";
       if (data?.action === "facebookComments" || data?.action === "facebookCheckReply") return message;
-      setError(message);
+      setError(data?.action === "facebookSendReply"
+        ? message + " Refresh the item and check Facebook before any further action."
+        : message);
     } finally {
       setBusy(false);
     }
@@ -1050,7 +1055,7 @@ export default function Home() {
           </section>
         )}
         <p className="foot">
-          <Link2 /> Manual publishing · No automatic sync · All times in IST.
+          <Link2 /> Manual posts · No automatic sync · All times in IST.
         </p>
       </main>
       {planner && (
@@ -1423,10 +1428,38 @@ export default function Home() {
                     ))}
                   {item.state === "Approved" && write && (
                     <>
-                      <button onClick={() => copy(item.body)}>
+                      {canReopenFacebookReply(item, me) && (
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            if (confirm(
+                              "Return this reply to Draft? This withdraws approval. Another reviewer must approve it again before publishing.",
+                            ))
+                              void change("reopenReply");
+                          }}
+                        >
+                          <PenLine /> Reopen for editing
+                        </button>
+                      )}
+                      {item.facebook_comment && (
+                        <FacebookDelivery
+                          key={item.id + ":" + item.revision}
+                          desk={desk}
+                          item={item}
+                          busy={busy}
+                          send={() => change("facebookSendReply", {
+                            pageId: desk.facebook.page_id,
+                            pageRevision: desk.facebook.revision,
+                            confirmed: true,
+                          })}
+                        />
+                      )}
+                      {item.facebook_delivery !== "Unconfirmed" && (
+                      <button disabled={busy} onClick={() => copy(item.body)}>
                         <Copy />
                         {copied ? "Copied" : "Copy approved text"}
                       </button>
+                      )}
                       {(review || own) && (
                         <form
                           onSubmit={(e) => {
@@ -1437,7 +1470,9 @@ export default function Home() {
                           }}
                         >
                           <label>
-                            After publishing manually, paste the public link
+                            {item.facebook_delivery === "Unconfirmed"
+                              ? "If already published, record the actual reply link"
+                              : "After publishing manually, paste the public link"}
                             <input
                               type="url"
                               required
@@ -1449,6 +1484,9 @@ export default function Home() {
                         </form>
                       )}
                     </>
+                  )}
+                  {item.facebook_delivery === "Sent" && (
+                    <small>Facebook confirmed this reply · ID {item.facebook_reply_id}</small>
                   )}
                   {item.permalink && (
                     <a

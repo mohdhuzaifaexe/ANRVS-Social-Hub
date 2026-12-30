@@ -399,7 +399,7 @@ export function Accounts({
           <ShieldCheck />
           <span>
             Admins can sync posts and selected comment threads for the team.
-            Publishing and replies remain manual.
+            Local admins can send individually approved Facebook replies. Posts stay manual.
           </span>
         </div>
       </section>
@@ -456,7 +456,9 @@ export function Accounts({
               , select that app and generate a user token with{" "}
               <code>pages_show_list</code> and{" "}
               <code>pages_read_engagement</code>. For the comments inbox, also
-              request <code>pages_read_user_content</code>. Grant access to the Samiti Page.
+              request <code>pages_read_user_content</code>. For direct replies only,
+              add <code>pages_manage_engagement</code> with Page moderation access.
+              Grant access to the Samiti Page.
             </li>
             <li>
               Choose Connect by Page ID to look up the Samiti Page directly, or

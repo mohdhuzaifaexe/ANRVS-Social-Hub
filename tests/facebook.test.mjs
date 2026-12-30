@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import {
   facebookAction,
+  sendFacebookReply,
+  postPageReply,
   facebookStatus,
   PageError,
   checkComment,
@@ -767,4 +769,291 @@ test("stale reply checks stop locally and a failed read preserves the previous c
     { status: 502 },
   );
   assert.deepEqual(db.row.comment_threads, snapshot);
+});
+
+test("batch reads preserve prior results for failures and reject unrelated IDs", async () => {
+  const db = await commentStore();
+  await importThread(db, () => ({
+    data: [message, { ...message, id: "987_2" }],
+  }));
+  const thread = () => db.row.comment_threads[original.id];
+  thread().comments[1].replyCheck = { found: true, checked: "yesterday" };
+  const request = {
+    action: "facebookCheckBatch",
+    revision: db.row.revision,
+    pageId: page.id,
+    postId: original.id,
+    synced: thread().synced,
+    commentIds: [message.id, "987_2"],
+  };
+  const reader = (path, fields, bearer) => {
+    if (path === "me") return directGraph(path, fields, bearer);
+    if (path === "987_2/comments") throw new Error("offline");
+    return { data: [{ from: { id: page.id } }] };
+  };
+  const result = await facebookAction(db, admin, request, reader);
+  assert.equal(result.checked, 1);
+  assert.ok(thread().comments[0].replyCheck.found);
+  assert.equal(thread().comments[1].replyCheck.checked, "yesterday");
+  for (const commentIds of [
+    [],
+    ["987_3"],
+    ["987_2", "987_2"],
+    Array(5).fill(message.id),
+  ])
+    await assert.rejects(
+      facebookAction(db, admin, { ...request, commentIds }, () =>
+        assert.fail(),
+      ),
+    );
+});
+
+test("reply preview only returns public Page text, hides contacts and stores nothing", async () => {
+  const db = await commentStore();
+  await importThread(db, () => ({ data: [message] }));
+  const before = structuredClone(db.row.comment_threads);
+  const result = await facebookAction(
+    db,
+    admin,
+    {
+      action: "facebookReadReplies",
+      revision: db.row.revision,
+      pageId: page.id,
+      postId: original.id,
+      synced: before[original.id].synced,
+      commentId: message.id,
+    },
+    (path, fields, bearer) => {
+      if (path === "me") return directGraph(path, fields, bearer);
+      assert.equal(path, message.id + "/comments");
+      assert.equal(fields, "from{id},is_private,message");
+      return {
+        data: [
+          { from: page, message: "धन्यवाद", is_private: false },
+          { from: page, message: "private", is_private: true },
+          { from: page, message: "unknown" },
+          { from: { id: "7" }, message: "visitor", is_private: false },
+          { message: "anonymous", is_private: false },
+          { from: page, message: "9876543210", is_private: false },
+          { from: page, message: access, is_private: false },
+        ],
+      };
+    },
+  );
+  assert.deepEqual(result.messages, [
+    "धन्यवाद",
+    "[Possible private details hidden]",
+    "[Possible private details hidden]",
+  ]);
+  assert.deepEqual(db.row.comment_threads, before);
+});
+
+test("one Graph POST uses a fixed URL, private headers and only the approved text", async () => {
+  let calls = 0;
+  const result = await postPageReply(
+    message.id,
+    "टांडा & बस",
+    access,
+    async (url, init) => {
+      calls++;
+      assert.equal(url, "https://graph.facebook.com/v27.0/987_1/comments");
+      assert.equal(init.method, "POST");
+      assert.equal(init.redirect, "error");
+      assert.equal(init.headers.Authorization, "Bearer " + access);
+      assert.equal(init.body.get("message"), "टांडा & बस");
+      assert.ok(!init.body.has("access_token"));
+      return Response.json({ id: "987_17", extra: "ignore" });
+    },
+  );
+  assert.deepEqual(result, { id: "987_17" });
+  assert.equal(calls, 1);
+  await assert.rejects(
+    postPageReply("../bad", "x", access, () => assert.fail()),
+  );
+  for (const [status, data] of [
+    [200, {}],
+    [200, { id: message.id }],
+    [200, { id: "wrong" }],
+    [502, { error: { code: 200 } }],
+    [400, { error: { code: 1 } }],
+  ])
+    assert.equal(
+      await postPageReply(message.id, "test", access, async () =>
+        Response.json(data, { status }),
+      ),
+      null,
+    );
+  assert.deepEqual(
+    await postPageReply(message.id, "test", access, async () =>
+      Response.json({ error: { code: 200 } }, { status: 403 }),
+    ),
+    { rejected: true },
+  );
+});
+
+async function delivery() {
+  const db = await commentStore();
+  await importThread(db, () => ({ data: [message] }));
+  const item = {
+    id: 7,
+    revision: 4,
+    state: "Approved",
+    kind: "Reply",
+    platform: "Facebook",
+    facebook_comment: [page.id, original.id, message.id].join(":"),
+    body: "समिति का उत्तर",
+    incoming: message.message,
+  };
+  const input = {
+    action: "facebookSendReply",
+    id: 7,
+    revision: 4,
+    pageId: page.id,
+    pageRevision: db.row.revision,
+    confirmed: true,
+  };
+  const live = { ...message, can_comment: true, is_private: false };
+  const replies = { data: [] };
+  const calls = [];
+  const client = {
+    async query(sql, args) {
+      calls.push(sql);
+      if (sql.includes("SELECT * FROM items")) return { rows: [{ ...item }] };
+      if (sql.startsWith("UPDATE items")) {
+        item.revision++;
+        if (sql.includes("'Unconfirmed'"))
+          item.facebook_delivery = "Unconfirmed";
+        if (sql.includes("'Rejected'")) item.facebook_delivery = "Rejected";
+        if (sql.includes("'Shared'"))
+          Object.assign(item, {
+            state: "Shared",
+            facebook_delivery: "Sent",
+            facebook_reply_id: args[1],
+            permalink: args[2],
+          });
+        return;
+      }
+      if (sql === "BEGIN" || sql === "COMMIT") return;
+      return db.query(sql, args);
+    },
+  };
+  const writes = [];
+  function run(
+    result = { id: "987_88" },
+    actor = admin,
+    auth = async () => admin,
+  ) {
+    return sendFacebookReply(
+      client,
+      actor,
+      input,
+      auth,
+      (path, fields, bearer) => {
+        if (path === "me") return directGraph(path, fields, bearer);
+        if (path === message.id) return live;
+        assert.equal(path, message.id + "/comments");
+        return replies;
+      },
+      async (...args) => {
+        writes.push(args);
+        if (result instanceof Error) throw result;
+        return result;
+      },
+    );
+  }
+  return { db, item, input, live, replies, calls, writes, run };
+}
+test("writes require admin, exact confirmation, matching revision and approved linked text", async () => {
+  const fixture = await delivery();
+  for (const role of ["Creator", "Reviewer", "Viewer"])
+    await assert.rejects(
+      fixture.run(undefined, { ...admin, role }),
+      (e) => e.status === 403,
+    );
+  for (const change of [
+    { confirmed: false },
+    { body: "override" },
+    { pageRevision: 99 },
+    { pageId: "9" },
+    { revision: 5 },
+  ]) {
+    const q = await delivery();
+    Object.assign(q.input, change);
+    await assert.rejects(q.run(), PageError);
+    assert.equal(q.writes.length, 0);
+  }
+  for (const change of [
+    { state: "Draft" },
+    { state: "In review" },
+    { state: "Shared" },
+    { facebook_comment: null },
+    { platform: "X" },
+    { kind: "Post" },
+    { body: "PNR 1234567890" },
+    { incoming: "other" },
+  ]) {
+    const q = await delivery();
+    Object.assign(q.item, change);
+    await assert.rejects(q.run(), PageError);
+    assert.equal(q.writes.length, 0);
+  }
+});
+test("changed comments, duplicates, incomplete reads and revoked sessions fail closed", async () => {
+  for (const change of [
+    { id: "9" },
+    { can_comment: false },
+    { message: "edited" },
+    { is_private: true },
+  ]) {
+    const q = await delivery();
+    Object.assign(q.live, change);
+    await assert.rejects(q.run(), PageError);
+    assert.equal(q.writes.length, 0);
+  }
+  for (const change of [
+    { data: [{ from: page }] },
+    { data: [{}] },
+    { paging: { next: "hidden" } },
+  ]) {
+    const q = await delivery();
+    Object.assign(q.replies, change);
+    await assert.rejects(q.run(), PageError);
+    assert.equal(q.writes.length, 0);
+  }
+  const q = await delivery();
+  await assert.rejects(
+    q.run(undefined, admin, async () => ({ ...admin, role: "Viewer" })),
+    PageError,
+  );
+  assert.equal(q.writes.length, 0);
+});
+test("success stores reply ID and link, marks the comment, and blocks replay", async () => {
+  const q = await delivery();
+  await q.run();
+  assert.deepEqual(q.writes, [[message.id, q.item.body, access]]);
+  assert.equal(q.item.facebook_reply_id, "987_88");
+  assert.match(q.item.permalink, /comment_id=1&reply_comment_id=88$/);
+  assert.equal(q.item.state, "Shared");
+  assert.ok(q.db.row.comment_threads[original.id].comments[0].replyCheck.found);
+  q.input.revision = q.item.revision;
+  await assert.rejects(q.run(), PageError);
+  assert.equal(q.writes.length, 1);
+});
+test("ambiguous sends stay blocked and explicit rejections need a fresh confirmation", async () => {
+  for (const result of [null, new Error("lost response"), { rejected: true }]) {
+    const q = await delivery();
+    await q.run(result);
+    assert.ok(q.calls.indexOf("COMMIT") > 0);
+    assert.equal(q.item.state, "Approved");
+    await assert.rejects(q.run(), PageError);
+    q.input.revision = q.item.revision;
+    if (result?.rejected) {
+      await q.run();
+      assert.equal(q.writes.length, 2);
+    } else {
+      assert.equal(q.item.facebook_delivery, "Unconfirmed");
+      await assert.rejects(q.run(), PageError);
+      assert.equal(q.writes.length, 1);
+    }
+  }
 });

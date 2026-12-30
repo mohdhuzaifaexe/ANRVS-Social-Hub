@@ -81,6 +81,8 @@ export type Campaign = {
   revision: number;
 };
 export type Item = Draft & {
+  facebook_delivery?: "Unconfirmed" | "Rejected" | "Sent" | null;
+  facebook_reply_id?: string | null;
   version_group: number | null;
   due: string | null;
   assignee: number | null;
@@ -94,6 +96,21 @@ export type Item = Draft & {
   updated: string;
   permalink: string;
 };
+// A pending or uncertain send must keep its guard, even after a restart.
+export function canReopenFacebookReply(item: Item, member: Member) {
+  return (
+    member.role !== "Viewer" &&
+    member.id === item.author &&
+    item.state === "Approved" &&
+    item.kind === "Reply" &&
+    item.platform === "Facebook" &&
+    !!item.facebook_comment &&
+    !item.permalink &&
+    !item.facebook_reply_id &&
+    (item.facebook_delivery == null || item.facebook_delivery === "Rejected")
+  );
+}
+
 export type Station = {
   station: string;
   name: string;

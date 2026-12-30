@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Pool, type PoolClient } from "pg";
 import {
   facebookAction,
+  sendFacebookReply,
   facebookStatus,
   savedComments,
   checkComment,
@@ -24,6 +25,7 @@ import {
 } from "../../../lib/password.mjs";
 import {
   canAdapt,
+  canReopenFacebookReply,
   categories,
   platforms,
   kinds,
@@ -480,6 +482,8 @@ export async function POST(req: NextRequest) {
           "Use the local 127.0.0.1 workspace for Facebook setup.",
           403,
         );
+      if (action === "facebookSendReply")
+        return json(await sendFacebookReply(c, me, input, () => current(req, c)));
       return json(await facebookAction(c, me, input));
     }
     if (action === "logout") {
@@ -986,7 +990,9 @@ export async function POST(req: NextRequest) {
     let state = "",
       note = "",
       link = "";
-    if (action === "submit" && row.state === "Draft" && me.id === row.author) {
+    if (action === "reopenReply" && canReopenFacebookReply(row, me)) {
+      state = "Draft";
+    } else if (action === "submit" && row.state === "Draft" && me.id === row.author) {
       if (row.category === "Official update" && !row.source)
         throw new Problem(
           "Add a source link before submitting an official update.",
@@ -1024,13 +1030,14 @@ export async function POST(req: NextRequest) {
         403,
       );
     await c.query(
-      "UPDATE items SET state=$2,note=$3,permalink=$4,revision=revision+1,updated=now() WHERE id=$1",
+      "UPDATE items SET state=$2,note=$3,permalink=$4,facebook_delivery=NULL,revision=revision+1,updated=now() WHERE id=$1",
       [id, state, note, link],
     );
     return record(
       id,
       (
         {
+          reopenReply: "withdrew approval to revise a Facebook reply",
           submit: "submitted for review",
           approve: "approved",
           return: "requested changes",

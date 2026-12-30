@@ -49,6 +49,7 @@ const files = [
   "app/accounts.tsx",
   "app/facebook-feed.tsx",
   "app/facebook-inbox.tsx",
+  "app/facebook-delivery.tsx",
   "app/accounts.css",
   "lib/facebook.ts",
   "tests/facebook.test.mjs",

@@ -65,7 +65,7 @@ test(
       assert.equal((await fetch(feedURL, {headers: { cookie: viewer }})).status, 409);
       await call(admin, { action: "facebookSync", pageId: "1", revision: state.revision }, 409);
       for (const member of [viewer, creator, reviewer]) {
-        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookComments", "facebookCheckReply", "facebookDisconnect"])
+        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookComments", "facebookCheckReply", "facebookCheckBatch", "facebookReadReplies", "facebookSendReply", "facebookDisconnect"])
           await call(member, { action }, 403);
       }
       await call(admin, { action: "facebookCheck", pageId: "1", revision: state.revision }, 409);
@@ -725,6 +725,7 @@ test(
       );
       assert.deepEqual(result.map((r) => r.status).sort(), [200, 409]);
       await call(admin, action("edit", 7, { draft }), 409);
+      await call(admin, action("reopenReply", 7), 403); // unlinked manual reply
     });
     const account = {
       name: "test" + random().slice(0, 12),

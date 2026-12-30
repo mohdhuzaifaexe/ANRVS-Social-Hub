@@ -84,7 +84,7 @@ export function ReplyHelp({
       </small>
       {result.multiple && (
         <small>
-          Several questions may need a reply. Check each point before
+          Several topics may need a reply. Check each point before
           submitting.
         </small>
       )}
