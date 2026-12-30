@@ -980,6 +980,13 @@ export default function Home() {
             desk={desk}
             busy={busy}
             accounts={() => go(10)}
+            classify={(post, label) => act({
+              action: "facebookClassify",
+              pageId: desk.facebook.page_id,
+              revision: desk.facebook.revision,
+              post,
+              label,
+            })}
             refresh={() => act({
               action: "facebookAnalytics",
               pageId: desk.facebook.page_id,

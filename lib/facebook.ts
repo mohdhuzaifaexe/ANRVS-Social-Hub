@@ -358,9 +358,11 @@ async function publishedPosts(
   token: string,
   read: ReadGraph,
   deadline: number,
+  page?: { after?: string; more?: boolean; next?: string },
 ) {
   const path = id + "/published_posts";
-  const load = (fields: string) => read(path, fields, token, deadline);
+  const load = (fields: string) =>
+    read(path, fields, token, deadline, page?.after);
   let body: unknown;
   let separate = false;
   try {
@@ -373,6 +375,32 @@ async function publishedPosts(
   }
   const parsed = published.safeParse(body);
   if (!parsed.success) throw transient();
+  if (page) {
+    // Never request paging.next or persist a provider cursor. Only pass the
+    // cursor to the established published_posts endpoint within this refresh.
+    const paging = z
+      .object({
+        paging: z
+          .object({
+            next: z.string().optional(),
+            cursors: z.object({ after: z.string().optional() }).optional(),
+          })
+          .nullish(),
+      })
+      .safeParse(body);
+    page.more = !paging.success || !!paging.data.paging?.next;
+    const after = paging.success
+      ? paging.data.paging?.cursors?.after
+      : undefined;
+    if (
+      page.more &&
+      after &&
+      after.length <= 4096 &&
+      !/\s/.test(after) &&
+      !after.includes(token)
+    )
+      page.next = after;
+  }
   const unique = new Map<string, FacebookPost>();
   for (const item of parsed.data.data) {
     if (item.id.includes("_") && !item.id.startsWith(id + "_"))
@@ -628,7 +656,8 @@ export async function facebookAction(
 ) {
   if (me.role !== "Admin")
     throw new PageError("Only admins manage connections.", 403);
-  const deadline = Date.now() + 12000;
+  const deadline =
+    Date.now() + (input.action === "facebookAnalytics" ? 25000 : 12000);
   const action = z
     .enum([
       "facebookFind",
@@ -638,6 +667,7 @@ export async function facebookAction(
       "facebookCheck",
       "facebookSync",
       "facebookAnalytics",
+      "facebookClassify",
       "facebookComments",
       "facebookCheckReply",
       "facebookReadReplies",
@@ -743,6 +773,65 @@ export async function facebookAction(
     return {
       message:
         "Local connection removed. Manage remaining permissions in Facebook.",
+    };
+  }
+  if (action === "facebookClassify") {
+    // A local correction uses the same connection lock and revision as a refresh.
+    const report: AnalyticsSnapshot | null = row.analytics;
+    const target = postId.parse(input.post);
+    if (
+      !report?.posts.some((p) => p.id === target) ||
+      (target.includes("_") && !target.startsWith(id + "_"))
+    )
+      throw new PageError(
+        "This post is outside the current report. Refresh analytics.",
+        409,
+      );
+    const label = z
+      .object({
+        stations: z.array(z.string().min(1).max(80)).max(50),
+        project: z.string().min(1).max(80).nullable(),
+      })
+      .strict()
+      .nullable()
+      .parse(input.label);
+    const tags = { ...report.tags };
+    if (label) {
+      const stations = label.stations;
+      if (new Set(stations).size !== stations.length)
+        throw new PageError("Select each station once.", 400);
+      if (stations.length) {
+        const found = await c.query(
+          "SELECT station FROM stations WHERE station=ANY($1::text[]) FOR KEY SHARE",
+          [stations],
+        );
+        if (found.rows.length !== stations.length)
+          throw new PageError(
+            "Station list changed. Refresh the workspace.",
+            409,
+          );
+      }
+      if (label.project) {
+        const project = await c.query(
+          "SELECT topic FROM station_log WHERE topic=$1 AND kind='Project' LIMIT 1",
+          [label.project],
+        );
+        if (!project.rows.length)
+          throw new PageError("Choose a railway project from Stations.", 409);
+      }
+      tags[target] = label;
+    } else delete tags[target];
+    await c.query(
+      "UPDATE facebook_connection SET analytics=$1::jsonb, revision=revision+1 WHERE slot=1",
+      [JSON.stringify({ ...report, tags })],
+    );
+    await event(
+      (label ? "updated" : "reset") + " Facebook analytics labels · " + target,
+    );
+    return {
+      message: label
+        ? "Post labels saved for the team."
+        : "Automatic station matching restored.",
     };
   }
   const post = [
@@ -881,6 +970,7 @@ export async function facebookAction(
         row.insights_grant === true,
         read,
         deadline,
+        row.analytics,
       );
     } catch (e) {
       if (!(e instanceof PageError)) throw e;
@@ -1582,16 +1672,36 @@ async function collectAnalytics(
   grant: boolean,
   read: ReadGraph,
   deadline: number,
+  previous?: AnalyticsSnapshot | null,
 ): Promise<AnalyticsSnapshot> {
-  const posts = await publishedPosts(id, token, read, deadline);
+  const posts: FacebookPost[] = [];
+  const seenIds = new Set<string>();
+  const cursors: (string | undefined)[] = [];
+  let more = false;
+  let after: string | undefined;
+  for (let i = 0; i < 4; i++) {
+    const batch: { after?: string; more?: boolean; next?: string } = { after };
+    const rows = await publishedPosts(id, token, read, deadline, batch);
+    cursors.push(after);
+    for (const row of rows)
+      if (!seenIds.has(row.id)) {
+        seenIds.add(row.id);
+        posts.push(row);
+      }
+    more = !!batch.more;
+    if (!batch.next || cursors.includes(batch.next)) break;
+    after = batch.next;
+  }
+  posts.sort((a, b) => b.published.localeCompare(a.published));
   // Separate optional reads keep a missing metric from suppressing the others.
   async function optional(
     path: string,
     fields: string,
     period?: InsightPeriod,
+    cursor?: string,
   ) {
     try {
-      return await read(path, fields, token, deadline, undefined, period);
+      return await read(path, fields, token, deadline, cursor, period);
     } catch (e) {
       if (e instanceof PageError && (e.status === 403 || e.status === 502))
         return null;
@@ -1624,30 +1734,40 @@ async function collectAnalytics(
   async function postMetric(metric: string) {
     const map = new Map<string, number>();
     if (!grant || !posts.length) return map;
-    const raw = await optional(
-      id + "/published_posts",
-      "id,insights.metric(" + metric + ").period(lifetime){name,period,values}",
-    );
-    const rows = z
-      .object({ data: z.array(z.unknown()).max(25) })
-      .safeParse(raw);
-    if (!rows.success) return map;
     const seen = new Set<string>();
-    for (const entry of rows.data.data) {
-      const row = z
-        .object({ id: postId, insights: z.unknown() })
-        .safeParse(entry);
-      if (!row.success || !known.has(row.data.id)) continue;
-      const key = row.data.id;
-      if (seen.has(key)) {
-        map.delete(key);
-        continue;
+    const disputed = new Set<string>();
+    for (const cursor of cursors) {
+      const raw = await optional(
+        id + "/published_posts",
+        "id,insights.metric(" +
+          metric +
+          ").period(lifetime){name,period,values}",
+        undefined,
+        cursor,
+      );
+      const rows = z
+        .object({ data: z.array(z.unknown()).max(25) })
+        .safeParse(raw);
+      if (!rows.success) continue;
+
+      for (const entry of rows.data.data) {
+        const row = z
+          .object({ id: postId, insights: z.unknown() })
+          .safeParse(entry);
+        if (!row.success || !known.has(row.data.id)) continue;
+        const key = row.data.id;
+        if (disputed.has(key)) continue;
+        if (seen.has(key)) {
+          disputed.add(key);
+          map.delete(key);
+          continue;
+        }
+        seen.add(key);
+        const values = series(row.data.insights, metric, "lifetime");
+        if (values.length !== 1) continue;
+        const n = insightCount.safeParse(values[0].value);
+        if (n.success) map.set(key, n.data);
       }
-      seen.add(key);
-      const values = series(row.data.insights, metric, "lifetime");
-      if (values.length !== 1) continue;
-      const n = insightCount.safeParse(values[0].value);
-      if (n.success) map.set(key, n.data);
     }
     return map;
   }
@@ -1671,9 +1791,28 @@ async function collectAnalytics(
   const follower = z
     .object({ id: z.literal(id), followers_count: insightCount })
     .safeParse(profile);
+  const asOf = new Date().toISOString();
+  const followers = follower.success ? follower.data.followers_count : null;
+  const history = new Map<string, number>();
+  const ist = (iso: string) =>
+    new Date(Date.parse(iso) + 19800000).toISOString().slice(0, 10);
+  const firstDay = ist(
+    new Date(Date.parse(asOf) - 89 * 86400000).toISOString(),
+  );
+  for (const entry of previous?.history ?? [])
+    if (entry.day >= firstDay) history.set(entry.day, entry.followers);
+  if (previous?.followers != null && ist(previous.asOf) >= firstDay)
+    history.set(ist(previous.asOf), previous.followers);
+  if (followers != null) history.set(ist(asOf), followers);
   return {
-    asOf: new Date().toISOString(),
-    followers: follower.success ? follower.data.followers_count : null,
+    asOf,
+    followers,
+    more,
+    tags: previous?.tags ?? {},
+    history: Array.from(history, ([day, followers]) => ({
+      day,
+      followers,
+    })).sort((a, b) => a.day.localeCompare(b.day)),
     week: { views: weekViews, unique: weekUnique },
     days_28: { views: monthViews, unique: monthUnique },
     posts: posts.map((p) => ({

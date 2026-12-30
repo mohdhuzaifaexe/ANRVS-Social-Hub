@@ -35,6 +35,10 @@ function store() {
               ? [{ thread: row.comment_threads?.[values[0]] }]
               : [],
         };
+      if (sql.startsWith("SELECT topic FROM station_log"))
+        return { rows: values[0] === "line" ? [{topic:"line"}] : [] };
+      if (sql.startsWith("SELECT station FROM stations"))
+        return { rows: values[0].filter(key => ["Tanda", "Katehari"].includes(key)).map(station=>({station})) };
       if (sql.startsWith("SELECT *")) return { rows: [row] };
       if (sql.startsWith("SELECT page_id")) {
         assert.ok(!sql.includes("secret"));
@@ -114,6 +118,7 @@ test("admin access is checked before calling Meta", async () => {
       "facebookCheck",
       "facebookSync",
       "facebookAnalytics",
+      "facebookClassify",
       "facebookDisconnect",
     ])
       await assert.rejects(
@@ -1543,4 +1548,121 @@ test("stale analytics reads stop locally, failed refreshes preserve the snapshot
   );
   assert.equal(db.row.analytics, null);
   assert.equal(db.row.insights_grant, null);
+});
+
+test("older posts use bounded cursor reads, align optional metrics by ID and never store paging links", async () => {
+  const db = await connected();
+  const calls = [];
+  await analytics(db, (path, fields, bearer, deadline, cursor, period) => {
+    if (!path.endsWith("/published_posts"))
+      return analyticsGraph(path, fields, bearer, deadline, cursor, period);
+    assert.equal(bearer, access);
+    const i = Number(cursor?.slice(1) ?? 0);
+    const ids = Array.from(
+      { length: 25 },
+      (_, j) => page.id + "_" + (i * 25 + j),
+    );
+    if (fields.includes("insights.metric(")) {
+      const name = fields.includes("(post_media_view)")
+        ? "post_media_view"
+        : "post_total_media_view_unique";
+      return {
+        data: ids
+          .reverse()
+          .map((id) => ({
+            id,
+            insights: {
+              data: [
+                {
+                  name,
+                  period: "lifetime",
+                  values: [{ value: Number(id.split("_")[1]) }],
+                },
+              ],
+            },
+          })),
+      };
+    }
+    calls.push(cursor);
+    return {
+      data: ids.map((id) => ({ ...original, id })),
+      paging: {
+        next: "https://invalid.test/never",
+        cursors: { after: "c" + (i + 1) },
+      },
+    };
+  });
+  assert.deepEqual(calls, [undefined, "c1", "c2", "c3"]);
+  const report = db.row.analytics;
+  assert.equal(report.posts.length, 100);
+  assert.equal(report.posts[98].views, 98);
+  assert.equal(report.more, true);
+  assert.doesNotMatch(JSON.stringify(report), /invalid.test|cursor/);
+});
+test("overlapping pages and a repeated cursor do not inflate totals or loop", async () => {
+  const db = await connected();
+  db.row.insights_grant = false;
+  let calls = 0;
+  await analytics(db, (...args) => {
+    if (args[0] === "me") return analyticsGraph(...args);
+    calls++;
+    return {
+      data: [original],
+      paging: { next: "ignored", cursors: { after: "same" } },
+    };
+  });
+  assert.equal(calls, 2);
+  assert.equal(db.row.analytics.posts.length, 1);
+  assert.equal(db.row.analytics.more, true);
+});
+test("team labels are local, revision guarded and validated, survive a refresh and can be reset", async () => {
+  const db = await connected();
+  await analytics(db, analyticsGraph);
+  const classify = (label, overrides = {}) =>
+    facebookAction(
+      db,
+      admin,
+      {
+        action: "facebookClassify",
+        pageId: page.id,
+        post: original.id,
+        revision: db.row.revision,
+        label,
+        ...overrides,
+      },
+      () => assert.fail("classification must not call Meta"),
+    );
+  const label = { stations: ["Tanda", "Katehari"], project: "line" };
+  for (const item of [
+    { ...label, stations: ["invalid"] },
+    { ...label, project: "private" },
+    { ...label, stations: ["Tanda", "Tanda"] },
+    { ...label, caption: "bad" },
+  ])
+    await assert.rejects(classify(item));
+  for (const item of [
+    { post: "123_99" },
+    { post: page.id + "_101" },
+    { pageId: "123" },
+    { revision: 1 },
+  ])
+    await assert.rejects(classify(label, item), (e) => e.status === 409);
+  await classify(label);
+  const before = db.row.analytics;
+  const now = Date.now();
+  before.asOf = new Date(now - 86400000).toISOString();
+  before.followers = 109;
+  before.history = [{ day: "2000-01-01", followers: 3 }];
+  await analytics(db, analyticsGraph);
+  await analytics(db, analyticsGraph);
+  const report = db.row.analytics;
+  assert.deepEqual(report.tags[original.id], label);
+  assert.deepEqual(
+    report.history.map((h) => h.followers),
+    [109, 112],
+  );
+  await classify(null);
+  assert.deepEqual(db.row.analytics.tags, {});
+  await classify({ stations: [], project: null });
+  assert.deepEqual(db.row.analytics.tags[original.id].stations, []);
 });

@@ -5,6 +5,7 @@ import {
   exportCSV,
   measure,
   summarize,
+  growth,
 } from "../lib/analytics.ts";
 const stations = [
   { station: "Tanda", name: "Tanda", hindi: "टांडा" },
@@ -105,10 +106,11 @@ test("Hub post IDs take precedence over links and captions, with no foreign or a
   assert.equal(info.rows[0].station, "New Malipur");
   assert.equal(
     info.groups.reduce((n, g) => n + g.count, 0),
-    7,
+    8,
   );
+  assert.equal(info.summary.count, 7);
   assert.equal(build(posts, items, 7, "Malipur").rows.length, 3);
-  assert.equal(build(posts, items, 7, "").rows.length, 2);
+  assert.equal(build(posts, items, 7, "").rows.length, 1);
   assert.equal(
     build([posts[0]], [item, { ...item, station: "Tanda" }]).rows[0].basis,
     "Conflicting links",
@@ -154,4 +156,151 @@ test("CSV exports only the selection, quotes Hindi, preserves string IDs and neu
     assert.equal(csv.split("\r\n").length, 3);
     assert.doesNotMatch(csv, /hidden|undefined|null/);
   }
+});
+
+test("a chord route has three station filters, one post, one CSV row and no unrelated station", () => {
+  const directory = [
+    ...stations,
+    { station: "Katehari", name: "Katehari", hindi: "कटेहरी" },
+    { station: "Surapur", name: "Surapur", hindi: "सूरापुर" },
+  ];
+  for (const route of [
+    "टांडा–अकबरपुर–कटेहरी प्रस्तावित कॉर्ड रेल लाइन",
+    "Taanda - Akbar pur - Katehri chord line",
+  ]) {
+    const snapshot = {
+      asOf,
+      posts: [
+        post(1, route + "। टांडा और सुरापुर में यात्री रेल सेवा बहाल की जाए।", {
+          reactions: 313,
+          comments: 16,
+          shares: 30,
+        }),
+      ],
+      week: {},
+    };
+    const report = (filter) =>
+      performance(snapshot, "11", [], directory, 7, filter, "engagement");
+    const data = report("*");
+    assert.deepEqual(data.rows[0].keys, [
+      "Tanda",
+      "Akbarpur Junction",
+      "Katehari",
+    ]);
+    assert.equal(data.summary.engagement, 359);
+    assert.equal(data.byDay.at(-1).count, 1);
+    assert.equal(data.content[0].name, "Chord line");
+    assert.equal(data.content[0].average, 359);
+    assert.equal(report("Surapur").rows.length, 0);
+    for (const key of data.rows[0].keys)
+      assert.equal(report(key).summary.engagement, 359);
+    assert.equal(
+      exportCSV(snapshot, "11", data, "week").trim().split("\r\n").length,
+      2,
+    );
+  }
+});
+test("manual labels override links, follow directory renames, filter projects and keep internal notes out of CSV", () => {
+  const report = {
+    asOf,
+    week: {},
+    posts: [post(1), post(2)],
+    tags: {
+      "11_1": { stations: ["Malipur"], project: "id" },
+      "11_2": { stations: [], project: null },
+    },
+  };
+  const topic = {
+    kind: "Project",
+    title: "Old",
+    topic: "id",
+    revision: 1,
+    notes: "PRIVATE",
+  };
+  const data = performance(
+    report,
+    "11",
+    [
+      {
+        kind: "Post",
+        platform: "Facebook",
+        state: "Shared",
+        station: "Tanda",
+        facebook_post_id: "11_1",
+      },
+    ],
+    stations,
+    7,
+    "Malipur",
+    "views",
+    [{ ...topic, revision: 2, title: "=Latest" }, topic],
+    "id",
+  );
+  assert.equal(data.summary.count, 1);
+  assert.equal(data.rows[0].basis, "Manual");
+  assert.equal(data.rows[0].station, "New Malipur");
+  assert.equal(data.railways[0].name, "=Latest");
+  assert.equal(
+    performance(report, "11", [], stations, 7, "", "engagement").rows[0].id,
+    "11_2",
+  );
+  const csv = exportCSV(report, "11", data, "week");
+  assert.match(csv, /'=Latest/);
+  assert.doesNotMatch(csv, /PRIVATE|Old/);
+});
+test("previous post cohorts and archive use the same filters and IST boundary, without filling follower gaps", () => {
+  const ago = (n) => new Date(Date.parse(asOf) - n * 86400000).toISOString();
+  const report = {
+    asOf,
+    more: true,
+    posts: [
+      post(1),
+      post(2, "Tanda", { published: ago(7) }),
+      post(3, "Tanda", { published: ago(13) }),
+      post(4, "Tanda", { published: ago(14) }),
+      post(5, "Tanda", { published: ago(42) }),
+      post(6, "Malipur", { published: ago(9) }),
+    ],
+    history: [
+      { day: "2026-12-22", followers: 50 },
+      { day: "2026-12-24", followers: 12 },
+      { day: "2026-12-30", followers: 10 },
+    ],
+  };
+  const data = performance(
+    report,
+    "11",
+    [],
+    stations,
+    7,
+    "Tanda",
+    "engagement",
+  );
+  assert.equal(data.summary.count, 1);
+  assert.equal(data.previous.count, 2);
+  assert.equal(data.previous.engagement, 10);
+  assert.equal(data.limitedComparison, false);
+  assert.equal(
+    performance(report, "11", [], stations, 28, "*", "engagement")
+      .limitedComparison,
+    true,
+  );
+  assert.equal(
+    performance(
+      report,
+      "11",
+      [],
+      stations,
+      7,
+      "Tanda",
+      "engagement",
+      [],
+      "*",
+      true,
+    ).summary.count,
+    5,
+  );
+  assert.equal(growth(report, 7).change, -2);
+  assert.equal(growth(report, 7).points.length, 2);
+  assert.equal(growth({ asOf, followers: 12 }, 7).change, null);
 });

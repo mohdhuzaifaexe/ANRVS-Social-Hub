@@ -72,7 +72,7 @@ test(
       assert.equal((await fetch(feedURL, {headers: { cookie: viewer }})).status, 409);
       await call(admin, { action: "facebookSync", pageId: "1", revision: state.revision }, 409);
       for (const member of [viewer, creator, reviewer]) {
-        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookAnalytics", "facebookComments", "facebookCheckReply", "facebookCheckBatch", "facebookReadReplies", "facebookSendReply", "facebookPublishPost", "facebookDisconnect"])
+        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookAnalytics", "facebookClassify", "facebookComments", "facebookCheckReply", "facebookCheckBatch", "facebookReadReplies", "facebookSendReply", "facebookPublishPost", "facebookDisconnect"])
           await call(member, { action }, 403);
       }
       await call(admin, { action: "facebookCheck", pageId: "1", revision: state.revision }, 409);

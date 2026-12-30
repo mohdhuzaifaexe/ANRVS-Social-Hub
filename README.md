@@ -317,3 +317,22 @@ Apply after ANRVS-015. Restart with **START.cmd** to add two optional columns to
 - Interactions add known reactions, comments and shares. Zero is a reported value. A dash or empty CSV cell means unavailable. An asterisk marks a partial total. Optional metrics may be missing even when permission is granted.
 - The Hub matches a shared Facebook post by its saved ID or exact link. Otherwise a single recognized station in the caption gives an estimate. Posts with conflicting links, multiple stations or no match stay unassigned. Changing the directory or linking a post can change its attribution.
 - Analytics stores public post IDs, links, up to 5,000 characters of each caption, counts and timestamps. No photo, individual reaction, comment body or author profile is included. A failed Page verification or core post read preserves the previous report. Disconnect clears the report along with the feed and inbox cache.
+
+## ANRVS-017 • Station and project analytics
+
+Apply after ANRVS-016. This update uses the existing Analytics report, team roles and Page permissions. No schema change or additional packages are needed. Restart the Hub, sign in as a local admin and select **Analytics → Refresh analytics**. An existing report remains readable before refresh.
+
+### Link a post to stations and a railway project
+
+- The Hub looks for a shared Facebook post ID or exact link first. Otherwise it estimates stations from Hindi and English names and common spelling variants. In a chord-line heading, a route with at least two recognized station names separated by dashes takes priority over later mentions. Review estimates before using them in reports.
+- In **Top posts**, choose **Edit labels**. Select one or more stations, optionally choose a **Railway project**, and select **Save labels**. Projects come from the latest revisions of Project records in **Stations**. Use a project title suitable for team CSV exports. Status, internal notes and evidence fields stay out of the CSV.
+- Manual labels take priority. Save with no stations checked for **Unassigned**. **Reset labels** removes the manual project and stations and restores automatic matching. A removed station key is ignored and marked for review. Edits require a local admin and a current Page revision. They change only the team's report.
+- A multi-station post contributes its full counts to each matching station. Summing station rows can double count it. The overall chart, project totals, rankings and CSV count the post once within the selection. Select a project or station to filter the other breakdown. A second click clears that filter.
+- The content breakdown groups posts by an estimated topic and ranks them by average known interactions per post. Missing counts suppress that average. Use the sample size to interpret the ranking. Manual project links are separate from estimated topics.
+
+### Coverage and comparisons
+
+- Refresh checks up to four batches of 25 posts. Cursors stay on the server during a refresh. **All loaded** shows the saved posts across publication dates and removes the date comparison. Page cards keep their selected 7-day or 28-day period. The separate Facebook feed and inbox retain their existing limits.
+- **Post comparison** compares the lifetime interactions of posts published in adjacent 7-day or 28-day IST windows, applying the same filters to both. Older posts have had longer to accumulate interactions. The difference is hidden if coverage may be incomplete, counts are missing or a window has no matching posts.
+- **Follower history** keeps the last available count on each refresh day in IST for up to 90 days, starting with the previous snapshot when available. The selected period shows the change between the first and last observed dates. Missing days are skipped. Refresh on at least two different days to see growth.
+- The report, local labels and history stay with the same Page across refreshes and reconnections. **Disconnect** clears them. No automatic sync or Facebook publishing occurs from Analytics.

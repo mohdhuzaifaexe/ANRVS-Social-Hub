@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import {
   exportCSV,
+  growth,
+  type PostLabel,
   interactions,
   labels,
   performance,
@@ -127,16 +129,292 @@ function Chart({ data }: { data: Data }) {
   );
 }
 
+function signed(n: number) {
+  return (n > 0 ? "+" : "") + num(n);
+}
+function Trends({
+  data,
+  report,
+  days,
+}: {
+  data: Data;
+  report: AnalyticsSnapshot;
+  days: 7 | 28;
+}) {
+  const { points, change } = growth(report, days);
+  const low = Math.min(...points.map((p) => p.followers));
+  const high = Math.max(...points.map((p) => p.followers));
+  const now = data.summary,
+    before = data.previous;
+  const valid =
+    !data.limitedComparison &&
+    !now.partial &&
+    !before.partial &&
+    now.engagement !== null &&
+    before.engagement !== null;
+  return (
+    <div className="an-trends">
+      <section className="panel an-history">
+        <div className="an-top">
+          <h2>Follower history</h2>
+          <b>{change === null ? "—" : signed(change) + " net"}</b>
+        </div>
+        {points.length < 2 ? (
+          <small>
+            {points.length === 0
+              ? "No follower counts available in this period."
+              : "Refresh on another day to see growth. One reading is saved per day in IST."}
+          </small>
+        ) : (
+          <>
+            <div className="an-spark" aria-hidden="true">
+              {points.map((p) => (
+                <i
+                  key={p.day}
+                  title={p.day + " · " + num(p.followers)}
+                  style={{
+                    height:
+                      (high === low
+                        ? 50
+                        : 12 + (88 * (p.followers - low)) / (high - low)) + "%",
+                  }}
+                />
+              ))}
+            </div>
+            <div className="an-top">
+              <small>
+                {date(points[0].day)} · {num(points[0].followers)}
+              </small>
+              <small>
+                {date(points[points.length - 1].day)} ·{" "}
+                {num(points[points.length - 1].followers)}
+              </small>
+            </div>
+            <details>
+              <summary>{points.length} days with readings</summary>
+              {points
+                .slice()
+                .reverse()
+                .map((p) => (
+                  <div className="an-top" key={p.day}>
+                    <small>{p.day}</small>
+                    <b>{num(p.followers)}</b>
+                  </div>
+                ))}
+            </details>
+          </>
+        )}
+      </section>
+      {!data.archive && (
+        <section className="panel an-history">
+          <div className="an-top">
+            <h2>Post comparison</h2>
+            {valid && (
+              <b>{signed(now.engagement! - before.engagement!)} interactions</b>
+            )}
+          </div>
+          {(
+            [
+              [data.from, data.to, now],
+              [data.previousFrom, data.previousTo, before],
+            ] as const
+          ).map(([start, end, stats]) => {
+            return (
+              <div className="an-top" key={String(start)}>
+                <span>
+                  {date(String(start))} – {date(String(end))} · {stats.count}{" "}
+                  {stats.count === 1 ? "post" : "posts"}
+                </span>
+                <b>
+                  {num(stats.engagement)}
+                  {stats.partial ? "*" : ""}
+                </b>
+              </div>
+            );
+          })}
+          <small>
+            {data.limitedComparison
+              ? "Older posts may be missing. Comparison limited to loaded posts. "
+              : null}
+            Lifetime interactions by publication date. Older posts have had more
+            time to collect responses.{" "}
+            {now.partial || before.partial ? "* Partial counts." : ""}
+          </small>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Breakdown({
+  data,
+  project,
+  choose,
+}: {
+  data: Data;
+  project: string;
+  choose: (key: string) => void;
+}) {
+  return (
+    <div className="an-trends">
+      <section className="panel an-history">
+        <h2>Railway projects</h2>
+        <small>
+          Known interactions for the selected station. Select a project to
+          filter.
+        </small>
+        {!data.railways.length && <small>No matching posts.</small>}
+        {data.railways.map((g) => (
+          <button
+            className="an-top"
+            key={g.key}
+            aria-pressed={project === g.key}
+            onClick={() => choose(project === g.key ? "*" : g.key)}
+          >
+            <span>
+              {g.name}{" "}
+              <small>
+                · {g.count} {g.count === 1 ? "post" : "posts"}
+              </small>
+            </span>
+            <b>{num(g.engagement)}</b>
+          </button>
+        ))}
+        {!data.directory.length && (
+          <small>
+            Create a Project in Stations, then choose Edit labels on a post to
+            link it.
+          </small>
+        )}
+      </section>
+      <section className="panel an-history">
+        <h2>Content performance</h2>
+        <small>
+          Average interactions per post by estimated caption topic. A dash means
+          incomplete counts.
+        </small>
+        {data.content.map((g) => (
+          <div className="an-top an-topic" key={g.key}>
+            <span>
+              {g.name}{" "}
+              <small>
+                · {g.count} {g.count === 1 ? "post" : "posts"}
+              </small>
+            </span>
+            <b>{num(g.average)}</b>
+          </div>
+        ))}
+        {!data.content.length && <small>No matching posts.</small>}
+      </section>
+    </div>
+  );
+}
+
+function Labels({
+  row,
+  desk,
+  directory,
+  save,
+  busy,
+}: {
+  row: Data["rows"][number];
+  desk: Desk;
+  directory: Data["directory"];
+  save: (label: PostLabel | null) => Promise<unknown>;
+  busy: boolean;
+}) {
+  const [open, toggle] = useState(false);
+  const [keys, assign] = useState(row.keys);
+  const [project, link] = useState(row.project);
+  if (!open)
+    return (
+      <button
+        className="text an-edit"
+        onClick={() => {
+          assign(row.keys);
+          link(row.project);
+          toggle(true);
+        }}
+      >
+        Edit labels
+      </button>
+    );
+  return (
+    <section className="an-labels">
+      <strong>Stations for this post</strong>
+      <div>
+        {desk.directory.map((s) => (
+          <label key={s.station}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={keys.includes(s.station)}
+              onChange={(e) =>
+                assign(
+                  e.target.checked
+                    ? [...keys, s.station]
+                    : keys.filter((k) => k !== s.station),
+                )
+              }
+            />
+            {s.name}
+          </label>
+        ))}
+      </div>
+      <label>
+        Railway project
+        <select
+          aria-label="Railway project"
+          value={project}
+          disabled={busy}
+          onChange={(e) => link(e.target.value)}
+        >
+          <option value="">No project</option>
+          {directory.map((t) => (
+            <option key={t.topic} value={t.topic}>
+              {t.title} ·{" "}
+              {desk.directory.find((s) => s.station === t.station)?.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <small>
+        The CSV includes the project title. Leave all stations unchecked to mark
+        Unassigned. Reset clears the project and restores automatic matching.
+      </small>
+      <div className="an-tools">
+        <button
+          disabled={busy || keys.length > 50}
+          className="primary"
+          onClick={() => save({ stations: keys, project: project || null })}
+        >
+          Save labels
+        </button>
+        <button disabled={busy} onClick={() => toggle(false)}>
+          Cancel
+        </button>
+        {(row.basis === "Manual" || row.basis === "Check station") && (
+          <button disabled={busy} onClick={() => save(null)}>
+            Reset labels
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function Analytics({
   desk,
   busy,
   accounts,
   refresh,
+  classify,
 }: {
   desk: Desk;
   busy: boolean;
   accounts: () => void;
   refresh: () => Promise<unknown>;
+  classify: (post: string, label: PostLabel | null) => Promise<unknown>;
 }) {
   const fb = desk.facebook;
   const [saved, set] = useState<{
@@ -147,6 +425,12 @@ export function Analytics({
   const [retry, load] = useState(0);
   const [days, period] = useState<7 | 28>(28);
   const [station, filter] = useState("*");
+  const [project, choose] = useState("*");
+  const [archive, showAll] = useState(false);
+  function reset() {
+    filter("*");
+    choose("*");
+  }
   const [sort, order] = useState<Stat>("engagement");
   const [running, sync] = useState(false);
   const pageId = fb.page_id;
@@ -193,6 +477,9 @@ export function Analytics({
         days,
         station,
         sort,
+        desk.log,
+        project,
+        archive,
       )
     : null;
   const max = Math.max(
@@ -206,7 +493,11 @@ export function Analytics({
     });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "ANRVS-Facebook-" + data.to + "-" + days + "d.csv";
+    a.download =
+      "ANRVS-Facebook-" +
+      data.to +
+      (archive ? "-all" : "-" + days + "d") +
+      ".csv";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -231,7 +522,8 @@ export function Analytics({
                 aria-pressed={days === d}
                 onClick={() => {
                   period(d);
-                  filter("*");
+                  reset();
+                  showAll(false);
                 }}
               >
                 {d} days
@@ -248,7 +540,7 @@ export function Analytics({
                 sync(true);
                 try {
                   await refresh();
-                  filter("*");
+                  reset();
                 } finally {
                   sync(false);
                 }
@@ -326,21 +618,40 @@ export function Analytics({
               </section>
             ))}
           </div>
+          <Trends data={data} report={report} days={days} />
           <div className="an-top">
             <div>
               <h2>Post performance</h2>
               <small>
-                {date(data.from)} – {date(data.to)} IST · {data.rows.length} of{" "}
-                {report.posts.length} recent posts · Up to 25 checked
+                {archive
+                  ? data.from + " – " + data.to
+                  : date(data.from) + " – " + date(data.to)}{" "}
+                IST · {data.rows.length} of {report.posts.length} loaded posts
               </small>
             </div>
             <div className="an-tools">
+              <button
+                aria-pressed={archive}
+                onClick={() => {
+                  reset();
+                  showAll(!archive);
+                }}
+              >
+                {archive ? "Back to " + days + " days" : "All loaded"}
+              </button>
               <select
                 aria-label="Analytics station"
                 value={station}
                 onChange={(e) => filter(e.target.value)}
               >
                 <option value="*">All stations</option>
+                {station !== "*" &&
+                  !data.groups.some((g) => g.key === station) && (
+                    <option value={station}>
+                      {desk.directory.find((s) => s.station === station)
+                        ?.name ?? "Unassigned"}
+                    </option>
+                  )}
                 {data.groups.map((g) => (
                   <option key={g.key} value={g.key}>
                     {g.name}
@@ -353,6 +664,14 @@ export function Analytics({
               </button>
             </div>
           </div>
+          {project !== "*" && (
+            <div className="an-top an-note">
+              Project ·{" "}
+              {data.directory.find((t) => t.topic === project)?.title ??
+                "No project"}
+              <button onClick={() => choose("*")}>Clear project</button>
+            </div>
+          )}
           <small>
             Page totals above use Meta’s reporting periods. Below, counts are
             lifetime figures for posts published during the selected dates. A
@@ -364,21 +683,32 @@ export function Analytics({
               only reported counts.
             </small>
           )}
-          {report.posts.length === 25 &&
-            data.groups.reduce((n, group) => n + group.count, 0) === 25 && (
-              <small className="an-note">
-                This window may contain older posts beyond the latest 25.
-              </small>
-            )}
+          {data.incomplete && (
+            <small className="an-note">
+              Older posts may be missing. Refresh checks up to 100 recent posts.
+            </small>
+          )}
+          {data.overlap && (
+            <small className="an-note">
+              A post can appear under several stations. The overall totals and
+              CSV count it once.
+            </small>
+          )}
           {data.rows.length === 0 ? (
             <section className="panel an-empty">
               <h2>No posts in this selection</h2>
-              <p>Try 28 days or another station.</p>
+              <p>Try All loaded or another filter.</p>
+              <button onClick={reset}>Clear filters</button>
             </section>
           ) : (
             <>
-              <div className="an-grid">
-                <Chart data={data} key={station + days + report.asOf} />
+              <div className={archive ? "an-archive" : "an-grid"}>
+                {!archive && (
+                  <Chart
+                    data={data}
+                    key={project + station + days + report.asOf}
+                  />
+                )}
                 <section className="panel an-stations">
                   <h2>Stations</h2>
                   <small>
@@ -407,11 +737,12 @@ export function Analytics({
                     </button>
                   ))}
                   <small>
-                    Hub links take priority. A single station name in a caption
-                    is an estimate. Ambiguous posts stay unassigned.
+                    Manual labels take priority, followed by Hub links.
+                    Estimated matches prefer a chord-line route in the heading.
                   </small>
                 </section>
               </div>
+              <Breakdown data={data} project={project} choose={choose} />
               <section className="panel an-ranking">
                 <div className="an-top">
                   <h2>Top posts</h2>
@@ -431,11 +762,13 @@ export function Analytics({
                   <p>{labels[sort]} unavailable. Showing newest posts first.</p>
                 )}
                 {data.rows.map((r, i) => (
-                  <article key={r.id}>
+                  <article key={r.id + ":" + fb.revision}>
                     <div>
                       <small>
                         {r[sort] !== null ? "#" + (i + 1) + " · " : ""}
-                        {date(r.published)} · {r.station} · {r.basis}
+                        {archive ? r.day : date(r.published)} · {r.station} ·{" "}
+                        {r.basis}
+                        {r.projectName ? " · " + r.projectName : ""}
                       </small>
                       <a href={r.link} target="_blank" rel="noreferrer">
                         <span dir="auto">
@@ -459,6 +792,17 @@ export function Analytics({
                         </div>
                       ))}
                     </dl>
+                    {canSync && (
+                      <Labels
+                        row={r}
+                        desk={desk}
+                        busy={busy}
+                        directory={data.directory}
+                        save={async (label) => {
+                          await classify(r.id, label);
+                        }}
+                      />
+                    )}
                   </article>
                 ))}
                 {data.summary.partial && <small>* Partial total</small>}

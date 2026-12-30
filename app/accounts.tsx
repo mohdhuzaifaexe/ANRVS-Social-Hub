@@ -379,8 +379,9 @@ export function Accounts({
                   <div className="fb-step">
                     <strong>Disconnect {fb.name}?</strong>
                     <p>
-                      This removes the stored Page token, feed and comment snapshots from
-                      the Hub. It leaves drafts and Facebook posts unchanged. To
+                      This removes the stored Page token, feed, comments, analytics report,
+                      follower history and manual labels from the Hub. Drafts and
+                      Facebook posts stay unchanged. To
                       revoke the app’s access on Facebook, also remove it in
                       Facebook settings.
                     </p>
