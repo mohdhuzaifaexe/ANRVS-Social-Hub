@@ -1693,3 +1693,46 @@ test("new comment sync preserves assignments and arrival numbers but invalidates
   assert.equal(edited.replyCheck, undefined);
   assert.equal(rows.find((r) => r.id === "987_99").arrival, 12);
 });
+
+test("reply checks distinguish complete negatives, missing actors, page limits and positive evidence", async () => {
+  const db = await commentStore();
+  await importThread(db, () => ({ data: [message] }));
+  const batch = { action: "facebookCheckBatch", commentIds: [message.id] };
+  for (const [payload, matched, incomplete] of [
+    [{ data: [] }, 0, 0],
+    [{ data: [{ is_private: true }] }, 0, 0],
+    [{ data: [{}] }, 0, 1],
+    [{ data: Array(50).fill({ from: { id: "888" } }) }, 0, 1],
+    [{ data: [], paging: { next: "never follow" } }, 0, 1],
+    [{ data: [{ from: { id: page.id }, is_private: false }, {}] }, 1, 0],
+  ]) {
+    const response = await probe(db, () => payload, batch);
+    assert.deepEqual(response, { checked: 1, matched, incomplete });
+    const check = db.row.comment_threads[original.id].comments[0].replyCheck;
+    assert.equal(check.found, !!matched);
+    assert.equal(check.complete, !incomplete && !matched);
+    assert.doesNotMatch(JSON.stringify(check), /never follow|888/);
+  }
+});
+test("denied and rate limited batches stop without replacing the last good check", async () => {
+  const db = await commentStore();
+  await importThread(db, () => ({ data: [message] }));
+  await probe(db, () => ({ data: [{ from: { id: page.id } }] }));
+  const prior = structuredClone(db.row.comment_threads);
+  for (const status of [403, 429]) {
+    await assert.rejects(
+      probe(
+        db,
+        () => {
+          throw new PageError("Stopped", status);
+        },
+        {
+          action: "facebookCheckBatch",
+          commentIds: [message.id],
+        },
+      ),
+      (e) => e.status === status,
+    );
+    assert.deepEqual(db.row.comment_threads, prior);
+  }
+});

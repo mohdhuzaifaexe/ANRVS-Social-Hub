@@ -167,6 +167,8 @@ function readGraph(
             const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
             if (res.statusCode !== 200 || payload?.error) {
               const code = payload?.error?.code;
+              if (res.statusCode === 429)
+                return reject(new PageError("Facebook is limiting requests. Try again later.", 429));
               if (code === 190 || code === 102 || res.statusCode === 401)
                 return reject(
                   new PageError(
@@ -489,18 +491,18 @@ async function probeReplies(
       await read(comment + "/comments", replyFields, access, deadline),
     );
     if (!result.success) throw transient();
-    if (
-      requireComplete &&
-      (result.data.paging?.next ||
-        result.data.data.length === 50 ||
-        result.data.data.some((r) => !r.from?.id && r.is_private !== true))
-    )
+    // A partial list can establish a match, but cannot establish its absence.
+    const complete = !result.data.paging?.next &&
+      result.data.data.length < 50 &&
+      !result.data.data.some((r) => !r.from?.id && r.is_private !== true);
+    if (requireComplete && !complete)
       throw new PageError(
         "Incomplete reply list. Check on Facebook and use manual sharing.",
         409,
       );
     return {
       checked: new Date().toISOString(),
+      complete,
       found: result.data.data.some(
         (r) => r.from?.id === id && r.is_private !== true,
       ),
@@ -508,7 +510,7 @@ async function probeReplies(
   } catch (e) {
     if (
       e instanceof PageError &&
-      (e.status === 409 || (e.denied && e.status === 400))
+      (e.status === 409 || e.status === 429 || (e.denied && e.status === 400))
     )
       throw e;
     throw new PageError(
@@ -1005,13 +1007,13 @@ export async function facebookAction(
       return { messages };
     }
     let thread: CommentThread;
-    let checked = 0;
+    let checked = 0, matched = 0, incomplete = 0;
     if (batch && snapshot) {
       const results = await Promise.allSettled(
         batch.map((key) => probeReplies(id, key, access, read, deadline)),
       );
       const denied = results.find(
-        (r) => r.status === "rejected" && r.reason?.denied,
+        (r) => r.status === "rejected" && (r.reason?.denied || [403, 429].includes(r.reason?.status)),
       );
       if (denied?.status === "rejected") throw denied.reason;
       thread = {
@@ -1020,6 +1022,8 @@ export async function facebookAction(
           const result = results[batch.indexOf(entry.id)];
           if (result?.status !== "fulfilled") return entry;
           checked++;
+          if (result.value.found) matched++;
+          else if (!result.value.complete) incomplete++;
           return { ...entry, replyCheck: result.value };
         }),
       };
@@ -1055,7 +1059,7 @@ export async function facebookAction(
       await event(
         "checked Facebook replies · " + checked + " of " + batch.length,
       );
-      return { checked };
+      return { checked, matched, incomplete };
     }
     if (target) {
       await event("checked for a Facebook Page reply");

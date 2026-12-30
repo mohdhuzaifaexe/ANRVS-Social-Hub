@@ -224,3 +224,22 @@ test("negation, evidence, timing and privacy take precedence over a halt request
   assert.equal(analyzeComment("ठहराव चाहिए PNR 1234567890").intent, "Privacy");
   assert.equal(analyzeComment("ठहराव चाहिए पर सब झूठ है").intent, "Skepticism");
 });
+
+test("specific Hindi facility suggestions for Hinglish complaints preserve privacy", () => {
+  for (const [comment, expected] of [
+    ["Akbarpur lift kaam nhi kar rhi", /लिफ्ट/],
+    ["Malipur ATVM band h", /एटीवीएम/],
+    ["coach display nhi chal rha", /कोच इंडिकेटर/],
+    ["Jafarganj me raat ko andhera hai", /रोशनी/],
+    ["प्लेटफॉर्म पर शौचालय में ताला लगा है", /शौचालय/],
+  ]) {
+    const result = analyzeComment(comment);
+    assert.equal(result.intent, "Complaint", comment);
+    assert.match(result.reply, expected);
+    assert.doesNotMatch(result.reply, /मंज़ूरी|कल से|ठीक कर दिया/);
+  }
+  assert.match(analyzeComment("Malipur me light kb lagegi").reply, /रोशनी/);
+  assert.equal(analyzeComment("स्टेशन पर लिफ्ट खराब नहीं है").tone, "Neutral");
+  assert.equal(analyzeComment("lift band nahi hai").tone, "Neutral");
+  assert.equal(analyzeComment("ATVM band h PNR 9876543210").intent, "Privacy");
+});

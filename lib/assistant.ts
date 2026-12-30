@@ -418,18 +418,27 @@ export function analyzeComment(input: string) {
     /धन्यवाद|शुक्रिया|समर्थन|बहुत अच्छा|बधाई|बढ़िया|👍|\b(?:thanks?|support|shukriya|dhanyavad|dhanyawad|badhiya|bahut achha)\b/iu.test(
       c,
     );
+  const coachDisplay = /कोच (?:डिस्प्ले|डिसप्ले|गाइडेंस|इंडिकेटर)|\bcoach (?:display|position|guidance|indicator)\b/iu.test(c);
+  const lift = /लिफ्ट|लिफ़्ट|\blift\b/iu.test(c);
+  const toilet = /शौचालय|टॉयलेट|\b(?:toilet|washroom|shauchalay)\b/iu.test(c);
+  const light = /रोशनी|लाइट|प्रकाश व्यवस्था|अंधेरा|\b(?:light(?:ing|s)?|andhera|roshni)\b/iu.test(c);
+  const atvm = /एटीवीएम|\batvm\b/iu.test(c);
+  const issueText = c.replace(/(?:खराब|बंद|अंधेरा) नहीं|\b(?:kharab|band|andhera) (?:nahi|nhi|nahin)\b/giu," ");
+  const facilityIssue = (lift || toilet || light || atvm || coachDisplay || /पानी|पेयजल|\b(?:water|paani|pani)\b/iu.test(c)) &&
+    /(?:काम|चल|लग|मिल|आ)\S*\s+(?:ही )?नहीं|नहीं (?:लग|आ)|ताला लगा|अंधेरा|\b(?:ka+m|kam|chal|lag[ai]?|mil|aa?|chalu|available) (?:hi )?(?:nhi|nahi|nahin)|\b(?:nhi|nahi|nahin) (?:hai|h|ka+m|chal|lag|mil|aa?|kr|kar)|\b(?:out of order|closed|andhera|band h|gandi|gandgi)\b/iu.test(issueText);
   const missingFacility =
-    /(?:पानी|शौचालय|लिफ्ट|बेंच|इंडिकेटर|सफाई|कोच|पेयजल|शेड|सुविधा|water|paani|pani|lift|toilet|bench|indicator|safai|shed|suvidha)\s+(?:भी |bhi )?(?:नहीं|nahi|nhi)(?![\p{L}\p{M}])/iu.test(
+    /(?:पानी|शौचालय|लिफ्ट|बेंच|इंडिकेटर|सफाई|कोच|पेयजल|शेड|सुविधा|लाइट|रोशनी|light|water|paani|pani|lift|toilet|bench|indicator|safai|shed|suvidha)\s+(?:भी |bhi )?(?:नहीं|nahi|nhi|nahin)(?![\p{L}\p{M}])/iu.test(
       c,
     );
   const complaint =
     missingFacility ||
+    facilityIssue ||
     (/खराब|समस्या|दिक्कत|शिकायत|बंद|नहीं (?:चल|मिल|काम)|काम नहीं|बेकार|बकवास|परेशान|गंद|चालू नहीं|दुर्भाग्य|समर्थन नहीं|कोई फायदा नहीं|\b(?:problems?|complaints?|broken|bad service|not working|dikkat|kharab|bekar|bakwaas|bakwas|ganda|band hai|kaam nahi|nahi (?:chal|mil|kar)|no water|no use)\b/iu.test(
-      c,
+      issueText,
     ) &&
       !/^(?:कोई )?(?:समस्या|शिकायत|दिक्कत) नहीं(?: है)?[।.!]*$/u.test(c));
   const timing =
-    /(?:^|[^\p{L}\p{M}])कब(?:से|तक)?(?![\p{L}\p{M}])|तारीख|तिथि|किस दिन|\b(?:kab|kabse|kabtak|when|date|tarikh|tareekh)\b/iu.test(
+    /(?:^|[^\p{L}\p{M}])कब(?:से|तक)?(?![\p{L}\p{M}])|तारीख|तिथि|किस दिन|\b(?:kab|kabse|kabtak|kb|kbtak|when|date|tarikh|tareekh)\b/iu.test(
       c,
     );
   const approval =
@@ -515,6 +524,10 @@ export function analyzeComment(input: string) {
   const facilities = topics
     .filter(([re, t]) => re.test(c) && Object.hasOwn(facilityReplies, t[2]))
     .map(([, t]) => t[2]);
+  if (toilet && !facilities.includes("CleanStations")) facilities.push("CleanStations");
+  if (light) facilities.push("Lighting");
+  if (atvm && !facilities.includes("RailTickets")) facilities.push("RailTickets");
+  if (lift && !facilities.includes("AccessibleRailways")) facilities.push("AccessibleRailways");
   const lines: string[] = [];
   if (doubt || proof) {
     lines.push(
@@ -570,6 +583,7 @@ export function analyzeComment(input: string) {
   }
   if (facilities.length && timing && !complaint && !lines.length) {
     const labels: Record<string, string> = {
+      Lighting: "रोशनी",
       DrinkingWater: "पेयजल",
       CoachGuidance: "कोच इंडिकेटर",
       CleanStations: "सफाई और शौचालय",
@@ -581,8 +595,16 @@ export function analyzeComment(input: string) {
       facilities.map((k) => labels[k]).join(" और ") +
         " को लेकर आपका सवाल समझ में आया। कृपया स्टेशन और प्लेटफॉर्म बताएं। काम पूरा होने की तारीख के लिए रेलवे की आधिकारिक सूचना ज़रूरी है।",
     );
-  } else if ((complaint || question) && !doubt)
-    for (const key of facilities.slice(0, 2)) lines.push(facilityReplies[key]);
+  } else if ((complaint || question) && !doubt && !proof) {
+    const details:Record<string,string>={
+      Lighting:"स्टेशन के किस हिस्से में रोशनी कम है? कृपया प्लेटफॉर्म नंबर या पास का कोई पहचान चिह्न और समय बताएं।",
+    };
+    if (lift) details.AccessibleRailways="किस प्लेटफॉर्म की लिफ्ट में दिक्कत हुई और कब? क्या वहाँ रैंप या दूसरा सुलभ रास्ता उपलब्ध था?";
+    if (atvm) details.RailTickets="किस स्टेशन की एटीवीएम पर दिक्कत हुई? कृपया समय और मशीन पर दिखी समस्या बताएं। भुगतान या टिकट की निजी जानकारी साझा न करें।";
+    if (toilet) details.CleanStations="किस प्लेटफॉर्म के शौचालय में दिक्कत हुई? कृपया समय और समस्या बताएं, ताकि स्थान की सही पहचान हो सके।";
+    if (coachDisplay) details.CoachGuidance="कोच इंडिकेटर पर जानकारी नहीं दिखी या गलत दिखी? कृपया ट्रेन नंबर और प्लेटफॉर्म बताएं। टिकट की निजी जानकारी साझा न करें।";
+    for (const key of facilities.slice(0, 2)) lines.push(details[key]??facilityReplies[key]);
+  }
   if (!lines.length && (timing || approval || claim))
     lines.push(
       "इसकी पुष्टि के लिए रेलवे का आधिकारिक आदेश ज़रूरी है। कृपया उपलब्ध सूचना का लिंक या पत्र संख्या साझा करें।",

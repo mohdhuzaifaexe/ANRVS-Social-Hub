@@ -31,7 +31,7 @@ export function inboxRows(
   );
   const known = new Set(desk.directory.map((s) => s.station));
   const distinct = new Set<string>();
-  return data.posts
+  const rows = data.posts
     .flatMap((post) => {
       const thread = data.threads[post.id];
       if (!thread) return [];
@@ -71,6 +71,14 @@ export function inboxRows(
             team,
             pageOnly,
             pending: !team && !pageOnly,
+            priority:
+              !team &&
+              !pageOnly &&
+              (complaint || analysis.question) &&
+              !comment.hidden &&
+              !analysis.sensitive &&
+              !spam(comment.text),
+            repeat: false,
             elapsed: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null,
             unread: (comment.arrival ?? 0) > data.seen,
             owner:
@@ -86,6 +94,23 @@ export function inboxRows(
         b.comment.created.localeCompare(a.comment.created) ||
         a.key.localeCompare(b.key),
     );
+  // Similar words on different comments never prove who wrote them.
+  const first = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    const c = row.comment;
+    if (c.truncated || c.hidden || row.analysis.sensitive) continue;
+    const text = c.text
+      .normalize("NFC")
+      .toLowerCase()
+      .replace(/[\s\p{P}]+/gu, " ")
+      .trim();
+    if (text.length < 12) continue;
+    const key = row.post.id + ":" + text;
+    const other = first.get(key);
+    if (other) row.repeat = other.repeat = true;
+    else first.set(key, row);
+  }
+  return rows;
 }
 export type InboxRow = ReturnType<typeof inboxRows>[number];
 export function responseStats(rows: InboxRow[]) {
@@ -124,6 +149,12 @@ export const filters = [
   "All",
   "New",
   "Pending",
+  "Priority",
+  "No reply found",
+  "Needs check",
+  "Incomplete",
+  "24h+",
+  "Repeat text",
   "Replied",
   "Team replied",
   "Page only",
@@ -133,12 +164,24 @@ export const filters = [
   "Check source",
   "Flagged",
 ] as const;
-export function matches(r: InboxRow, filter: string) {
+export function matches(r: InboxRow, filter: string, now = Date.now()) {
   switch (filter) {
     case "New":
       return r.unread;
     case "Pending":
       return r.pending;
+    case "Priority":
+      return r.priority;
+    case "No reply found":
+      return checkState(r, now) === "clear";
+    case "Needs check":
+      return needsCheck(r, now);
+    case "Incomplete":
+      return checkState(r, now) === "partial";
+    case "24h+":
+      return r.pending && now - Date.parse(r.comment.created) >= DAY;
+    case "Repeat text":
+      return r.repeat;
     case "Replied":
       return !r.pending;
     case "Team replied":
@@ -163,3 +206,56 @@ export const spam = (text: string) =>
   /(?:https?:\/\/\S+\s*){2}|(?:t\.me|wa\.me)\/|free money|guaranteed income|earn daily|पैसे कमाए|रोज़? कमाएं|double your money/iu.test(
     text,
   );
+
+const DAY = 86400000;
+export function checkState(r: InboxRow, now: number) {
+  if (r.team) return "team";
+  if (r.pageOnly) return "matched";
+  const check = r.comment.replyCheck;
+  if (!check) return "unchecked";
+  if (check.complete !== true) return "partial";
+  const age = now - Date.parse(check.checked);
+  return age >= 0 && age < DAY ? "clear" : "stale";
+}
+export function needsCheck(r: InboxRow, now: number) {
+  return r.pending && checkState(r, now) !== "clear";
+}
+export type CheckScope = "needed" | "pending" | "all";
+export function replyBatches(rows: InboxRow[], scope: CheckScope, now: number) {
+  const groups = new Map<
+    string,
+    { postId: string; synced: string; commentIds: string[] }
+  >();
+  for (const r of rows) {
+    if (
+      r.team ||
+      (scope === "needed" && !needsCheck(r, now)) ||
+      (scope === "pending" && !r.pending)
+    )
+      continue;
+    const postId = r.post.id;
+    let group = groups.get(postId);
+    if (!group) {
+      group = { postId, synced: r.synced, commentIds: [] };
+      groups.set(postId, group);
+    }
+    group.commentIds.push(r.comment.id);
+  }
+  return Array.from(groups.values()).flatMap((group) => {
+    const parts = [];
+    for (let i = 0; i < group.commentIds.length; i += 4)
+      parts.push({ ...group, commentIds: group.commentIds.slice(i, i + 4) });
+    return parts;
+  });
+}
+export function orderRows(rows: InboxRow[], order: string) {
+  if (order === "old") return rows.slice().reverse();
+  if (order !== "priority") return rows;
+  const rank = (r: InboxRow) => (r.priority ? 0 : r.pending ? 1 : 2);
+  return rows
+    .slice()
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) || a.comment.created.localeCompare(b.comment.created),
+    );
+}

@@ -488,7 +488,9 @@ export function FacebookInbox({
                         <>
                           {pageReply
                             ? "Page ID matched a reply"
-                            : "No Page reply confirmed. Some replies or authors may be unavailable."}
+                            : comment.replyCheck.complete === true
+                              ? "No Page reply found in visible replies"
+                              : "Incomplete or older check. Verify on Facebook."}
                           {" · "}
                           {stamp(comment.replyCheck.checked)}
                         </>

@@ -127,3 +127,27 @@
     padding: 7px 9px;
   }
 }
+.ci-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+.ci-checks > div:first-child {
+  flex: 1 1 315px;
+}
+.ci-checks small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.ci-age {
+  color: var(--ink);
+  font-weight: 500;
+}
+.ci b.ci-concern {
+  font-size: 13px;
+}

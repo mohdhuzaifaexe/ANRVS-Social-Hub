@@ -2,7 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { attribution } from "../lib/analytics.ts";
 import { analyzeComment } from "../lib/assistant.ts";
-import { inboxRows, responseStats, duration, matches } from "../lib/inbox.ts";
+import {
+  inboxRows,
+  responseStats,
+  duration,
+  matches,
+  orderRows,
+  checkState,
+  replyBatches,
+} from "../lib/inbox.ts";
 import { manageInbox, inboxSnapshot } from "../lib/facebook.ts";
 
 const directory = ["Tanda", "Katehari", "Malipur"].map((station) => ({
@@ -203,4 +211,112 @@ test("read markers are per user and may not advance beyond the loaded batch", as
   await assert.rejects(manageInbox(db, me, { ...mark, through: 6 }), {
     status: 409,
   });
+});
+
+test("pending checks group by post in fours without rechecking confirmed team replies", () => {
+  const { desk, rows, data } = setup();
+  const now = Date.parse("2026-12-31T09:00Z");
+  const checked = new Date(now - 1000).toISOString();
+  data.threads["88_1"] = {
+    synced: "one",
+    comments: Array.from({ length: 10 }, (_, i) => ({
+      ...comments[0],
+      id: "c" + i,
+    })),
+  };
+  data.threads["88_2"].synced = "two";
+  const entries = data.threads["88_1"].comments;
+  entries[1].replyCheck = { checked, found: true };
+  entries[2].replyCheck = { checked, found: false, complete: true };
+  entries[3].replyCheck = { checked, found: false, complete: false };
+  desk.items = [
+    {
+      kind: "Reply",
+      platform: "Facebook",
+      facebook_comment: "88:88_1:c0",
+      state: "Shared",
+    },
+  ];
+  const list = rows();
+  const plan = replyBatches(list, "needed", now);
+  assert.deepEqual(
+    plan.map((b) => [b.postId, b.synced, b.commentIds.length]),
+    [
+      ["88_2", "two", 2],
+      ["88_1", "one", 4],
+      ["88_1", "one", 3],
+    ],
+  );
+  assert.deepEqual(
+    plan.flatMap((b) => b.commentIds),
+    ["3", "2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"],
+  );
+  assert.equal(
+    replyBatches(list, "pending", now).flatMap((b) => b.commentIds).length,
+    10,
+  );
+  const all = replyBatches(list, "all", now).flatMap((b) => b.commentIds);
+  assert.ok(all.includes("c1") && !all.includes("c0"));
+});
+test("only complete, current visible reads qualify as no reply found", () => {
+  const row = setup().rows()[0];
+  row.comment = { ...row.comment };
+  const checked = row.comment.created,
+    now = Date.parse(checked);
+  assert.equal(checkState(row, now), "unchecked");
+  for (const complete of [false, undefined, true]) {
+    row.comment.replyCheck = { checked, found: false, complete };
+    assert.equal(matches(row, "No reply found", now), complete === true);
+    assert.equal(matches(row, "Needs check", now), complete !== true);
+    assert.equal(matches(row, "Incomplete", now), complete !== true);
+  }
+  assert.equal(checkState(row, now + 86399999), "clear");
+  assert.equal(checkState(row, now + 86400000), "stale");
+  assert.ok(matches(row, "24h+", now + 86400000));
+  assert.ok(!matches(row, "24h+", now + 86399999));
+  assert.ok(matches(row, "Needs check", now + 86400000));
+});
+test("priority is oldest pending question or complaint first, excluding spam and known replies", () => {
+  const { rows, data } = setup();
+  const list = rows();
+  assert.deepEqual(
+    orderRows(list, "priority").map((r) => r.comment.id),
+    ["1", "2", "0", "3"],
+  );
+  assert.deepEqual(
+    orderRows(list, "old").map((r) => r.comment.id),
+    ["0", "1", "2", "3"],
+  );
+  assert.equal(list[0].comment.id, "3");
+  data.threads["88_1"].comments[1] = {
+    ...comments[1],
+    replyCheck: { found: true },
+  };
+  data.threads["88_2"].comments[1] = {
+    ...comments[3],
+    text: "free money kaise milega?",
+  };
+  assert.deepEqual(
+    rows()
+      .filter((r) => matches(r, "Priority"))
+      .map((r) => r.comment.id),
+    ["2"],
+  );
+});
+test("same words only warn on the same post, and do not merge or mark answered", () => {
+  const { rows, data } = setup();
+  data.threads["88_1"].comments.push({
+    ...comments[1],
+    id: "x",
+    text: "पानी की  समस्या है!",
+  });
+  data.threads["88_2"].comments.push({ ...comments[1], id: "y" });
+  const repeated = rows().filter((r) => matches(r, "Repeat text"));
+  assert.deepEqual(
+    repeated.map((r) => r.comment.id),
+    ["1", "x"],
+  );
+  assert.ok(repeated.every((r) => r.pending));
+  data.threads["88_1"].comments[2].hidden = true;
+  assert.ok(!rows().some((r) => r.repeat));
 });

@@ -168,7 +168,7 @@ export type FacebookComment = {
   created: string;
   hidden: boolean;
   truncated: boolean;
-  replyCheck?: { checked: string; found: boolean };
+  replyCheck?: { checked: string; found: boolean; complete?: boolean };
 };
 export type CommentThread = { synced: string; comments: FacebookComment[] };
 export function facebookCommentLink(key: string) {

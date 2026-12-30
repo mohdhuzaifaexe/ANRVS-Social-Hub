@@ -21,6 +21,10 @@ import {
 } from "../lib/desk";
 import {
   inboxRows,
+  checkState,
+  replyBatches,
+  orderRows,
+  type CheckScope,
   responseStats,
   filters,
   duration,
@@ -66,6 +70,8 @@ export function Comments({
   const [loadError, fail] = useState(false);
   const [error, setError] = useState("");
   const [status, message] = useState("");
+  const [mode, setMode] = useState<CheckScope>("needed");
+  const [order, setOrder] = useState("new");
   const [filter, choose] = useState("All");
   const [query, search] = useState("");
   const [station, locate] = useState("*");
@@ -133,7 +139,14 @@ export function Comments({
       (!needle || clean(r.comment.text + " " + r.post.text).includes(needle)),
   );
   const stats = responseStats(scoped);
-  const visible = scoped.filter((r) => matches(r, filter));
+  const now = Date.now();
+  const visible = orderRows(
+    scoped.filter((r) => matches(r, filter, now)),
+    order,
+  );
+  const batches = replyBatches(scoped, mode, now);
+  const total = batches.reduce((sum, b) => sum + b.commentIds.length, 0);
+  const checking = working === "facebookCheckBatch";
   const unread = rows.filter((r) => r.unread).length;
   const clear = () => {
     search("");
@@ -141,6 +154,7 @@ export function Comments({
     assignFilter("*");
     pick("*");
     choose("All");
+    setOrder("new");
   };
   const fields = (action: string) => ({
     action,
@@ -148,6 +162,77 @@ export function Comments({
     revision: fb.revision,
   });
 
+  async function checkReplies() {
+    if (!canSync || task.current || busy || !total) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    task.current = controller;
+    stop.current = false;
+    work("facebookCheckBatch");
+    setError("");
+    let done = 0,
+      checked = 0,
+      found = 0,
+      incomplete = 0;
+    let failure = "";
+    try {
+      for (const batch of batches) {
+        if (stop.current || signal.aborted) break;
+        message(`Checking Page replies · ${done} of ${total} processed…`);
+        const res = await fetch("/api/hub", {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...fields("facebookCheckBatch"), ...batch }),
+        });
+        const result = await res.json();
+        if (!res.ok || result.connectionError) {
+          failure =
+            result.error || result.connectionError || "Reply check failed.";
+          break;
+        }
+        if (
+          ![result.checked, result.matched, result.incomplete].every(
+            (v) => Number.isSafeInteger(v) && v >= 0,
+          ) ||
+          result.checked > batch.commentIds.length ||
+          result.matched + result.incomplete > result.checked
+        )
+          throw Error();
+        done += batch.commentIds.length;
+        checked += result.checked;
+        found += result.matched;
+        incomplete += result.incomplete;
+        if (!result.checked || done - checked >= 3) {
+          failure =
+            "Some replies could not be read. Check the connection before continuing.";
+          break;
+        }
+      }
+    } catch {
+      failure = "Connection interrupted. Refresh before checking again.";
+    } finally {
+      if (!signal.aborted) {
+        try {
+          await reload();
+        } catch {
+          failure = "Refresh the workspace to see the latest results.";
+        }
+        message(
+          (stop.current || failure ? "Stopped. " : "") +
+            `Checked ${checked} of ${total} · ${found} Page matches · ${checked - found - incomplete} without a visible Page reply · ${incomplete} incomplete` +
+            (checked < total
+              ? " · " +
+                (total - checked) +
+                " failed or skipped. Earlier results may still appear."
+              : ""),
+        );
+        setError(failure);
+        work("");
+      }
+      task.current = null;
+    }
+  }
   async function run(action: string, extra: Record<string, unknown> = {}) {
     if (task.current || busy || !snapshot) return;
     const controller = new AbortController();
@@ -244,6 +329,14 @@ export function Comments({
       r.pageOnly &&
       !confirm(
         "The Page has already replied. Prepare a follow-up after checking the conversation?",
+      )
+    )
+      return;
+    if (
+      !r.pageOnly &&
+      r.repeat &&
+      !confirm(
+        "Another comment on this post has the same wording. Check both conversations to avoid a duplicate reply. Continue drafting?",
       )
     )
       return;
@@ -371,6 +464,52 @@ export function Comments({
             : "A local admin can sync comments."}{" "}
           New means newly imported since you marked this inbox as read.
         </small>
+        {canSync && rows.length > 0 && (
+          <div className="ci-checks">
+            <div>
+              <strong>Page reply checks</strong>
+              <small>
+                Checks {new Set(batches.map((b) => b.postId)).size} synced posts
+                using search, station, teammate and post filters. Up to 50
+                visible replies per comment. Stay here until finished.
+              </small>
+            </div>
+            <div className="ci-actions">
+              {checking ? (
+                <button
+                  onClick={() => {
+                    stop.current = true;
+                    message("Stopping after this batch…");
+                  }}
+                >
+                  Stop checks
+                </button>
+              ) : (
+                <>
+                  <select
+                    disabled={locked}
+                    aria-label="Reply check scope"
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as CheckScope)}
+                  >
+                    <option value="needed">Needs check</option>
+                    <option value="pending">All pending</option>
+                    <option value="all">Include Page replies</option>
+                  </select>
+                  <button
+                    disabled={
+                      locked || !fb.ready || fb.status === "Reconnect" || !total
+                    }
+                    onClick={checkReplies}
+                  >
+                    <CheckCircle2 size={17} />
+                    Check Page replies ({total})
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
         {fb.status === "Reconnect" && (
           <div className="fb-warning">
             Reconnect the Page under Social accounts before syncing.
@@ -419,12 +558,16 @@ export function Comments({
             <Timer size={17} /> Median response
           </small>
           <strong>{duration(stats.median)}</strong>
-          <small>{stats.measured} confirmed Hub sends</small>
+          <small>
+            {stats.measured} confirmed Hub{" "}
+            {stats.measured === 1 ? "send" : "sends"}
+          </small>
         </div>
       </div>
       <section className="panel ci-list">
         <div className="ci-filters">
           <input
+            disabled={checking}
             type="search"
             aria-label="Search comments and posts"
             value={query}
@@ -432,6 +575,7 @@ export function Comments({
             placeholder="Search comments and posts"
           />
           <select
+            disabled={checking}
             aria-label="Filter by station"
             value={station}
             onChange={(e) => locate(e.target.value)}
@@ -445,6 +589,7 @@ export function Comments({
             ))}
           </select>
           <select
+            disabled={checking}
             aria-label="Filter by teammate"
             value={owner}
             onChange={(e) => assignFilter(e.target.value)}
@@ -479,7 +624,7 @@ export function Comments({
               aria-pressed={filter === f}
               onClick={() => choose(f)}
             >
-              {f} {scoped.filter((r) => matches(r, f)).length}
+              {f} {scoped.filter((r) => matches(r, f, now)).length}
             </button>
           ))}
         </div>
@@ -488,12 +633,35 @@ export function Comments({
             {visible.length} results · Metrics above cover all statuses within
             the search and dropdown filters.
           </small>
-          <button className="text" onClick={clear}>
-            Clear filters
-          </button>
+          <div className="ci-actions">
+            <select
+              aria-label="Sort comments"
+              value={order}
+              onChange={(e) => setOrder(e.target.value)}
+            >
+              <option value="new">Newest first</option>
+              <option value="old">Oldest first</option>
+              <option value="priority">Priority first</option>
+            </select>
+            <button className="text" disabled={checking} onClick={clear}>
+              Clear filters
+            </button>
+          </div>
         </div>
         <details>
           <summary>How are replies counted?</summary>
+          <p>
+            Needs check covers pending comments with missing, incomplete or
+            day-old checks. No reply found means a recent complete read found no
+            visible Page reply. Facebook can hide replies. Verify before
+            posting. Include Page replies rechecks all matching comments except
+            recorded team replies.
+          </p>
+          <p>
+            Priority puts pending questions and complaints first, oldest first.
+            Age starts when the comment was posted. Repeat text compares longer
+            comments on the same post, regardless of author.
+          </p>
           <p>
             Team replies have a confirmed send or recorded link. Page only means
             a Page reply was detected separately. Open a thread to check for
@@ -514,6 +682,15 @@ export function Comments({
         )}
         {visible.slice(0, limit).map((r) => {
           const { key, comment, item, post: p, analysis } = r;
+          const state = checkState(r, now);
+          const checkText = {
+            team: "Team reply recorded",
+            matched: "Page reply detected",
+            clear: "No reply found",
+            partial: "Incomplete check · Verify on Facebook",
+            unchecked: "Not checked",
+            stale: "Outdated check · Recheck",
+          }[state];
           return (
             <article key={key} className="fb-comment">
               <div className="fb-post-top">
@@ -525,6 +702,7 @@ export function Comments({
                         ? "Team replied"
                         : "Page replied"}
                   </span>
+                  {r.priority && <b className="ci-concern">Priority</b>}
                   {r.unread && <b className="ci-new">New</b>}
                   {!comment.hidden && comment.text && (
                     <small
@@ -539,6 +717,27 @@ export function Comments({
               <p dir="auto">
                 {comment.text || "No text available. Check the original."}
               </p>
+              {r.pending && (
+                <small className="ci-age">
+                  Waiting{" "}
+                  {duration(Math.max(0, now - Date.parse(comment.created)))} ·{" "}
+                  {checkText}
+                  {comment.replyCheck &&
+                    " · " + stamp(comment.replyCheck.checked)}
+                </small>
+              )}
+              {r.pageOnly && (
+                <small className="ci-age">
+                  Page reply detected · {stamp(comment.replyCheck!.checked)} ·
+                  Check the thread before following up.
+                </small>
+              )}
+              {r.repeat && (
+                <small className="fb-warning">
+                  Repeat text on this post. Check both threads before replying.
+                  Different people may have made the same request.
+                </small>
+              )}
               {matches(r, "Flagged") && (
                 <small className="fb-warning">
                   {comment.hidden
