@@ -420,6 +420,8 @@ export function Accounts({
           desk={desk}
           compose={compose}
           open={open}
+          checkReply={(postId, commentId, synced) =>
+            save({ ...action("facebookCheckReply"), postId, commentId, synced })}
           syncComments={(postId) => save({ ...action("facebookComments"), postId })}
           canSync={admin && local}
           busy={disabled || step !== "idle"}

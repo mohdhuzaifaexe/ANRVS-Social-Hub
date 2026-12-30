@@ -16,6 +16,11 @@ export type InboxProps = {
   desk: Desk;
   canSync: boolean;
   busy: boolean;
+  checkReply: (
+    postId: string,
+    commentId: string,
+    synced: string,
+  ) => Promise<string | undefined>;
   syncComments: (id: string) => Promise<string | undefined>;
   compose: (draft: Draft) => void;
   open: (item: Item) => void;
@@ -29,7 +34,15 @@ const format = new Intl.DateTimeFormat("en-IN", {
 function stamp(iso: string) {
   return format.format(new Date(iso)) + " IST";
 }
-const filters = ["All", "Pending", "Replied", "Questions", "Flagged"] as const;
+const filters = [
+  "All",
+  "Pending",
+  "Replied",
+  "Page replies",
+  "Questions",
+  "Check source",
+  "Flagged",
+] as const;
 type Filter = (typeof filters)[number];
 
 export function FacebookInbox({
@@ -39,6 +52,7 @@ export function FacebookInbox({
   busy,
   canSync,
   syncComments,
+  checkReply,
   compose,
   open,
   select,
@@ -50,6 +64,8 @@ export function FacebookInbox({
   const fb = desk.facebook;
   const [thread, setThread] = useState<CommentThread | null>();
   const [loadError, setLoadError] = useState(false);
+  const [checking, setChecking] = useState("");
+  const [failed, setFailed] = useState<{ id: string; message: string }>();
   const [syncError, setSyncError] = useState("");
   const [running, setRunning] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -100,9 +116,7 @@ export function FacebookInbox({
       /(?:https?:\/\/\S+\s*){2}|(?:t\.me|wa\.me)\/|free money|guaranteed income|earn daily|पैसे कमाए|रोज़? कमाएं|double your money/iu.test(
         comment.text,
       );
-    const question =
-      ["Date or approval", "Question"].includes(analysis.intent) ||
-      /[?？]/u.test(comment.text);
+    const question = analysis.question;
     return {
       comment,
       key,
@@ -110,16 +124,21 @@ export function FacebookInbox({
       analysis,
       spam,
       question,
+      pageReply: comment.replyCheck?.found === true,
       replied: item?.state === "Shared",
     };
   });
-  const pending = rows.filter((r) => !r.replied).length;
+  const pending = rows.filter((r) => !r.replied && !r.pageReply).length;
+  const recorded = rows.filter((r) => r.replied).length;
+  const pageOnly = rows.length - pending - recorded;
   const needle = query.trim().normalize().toLowerCase();
   const visible = rows.filter(
     (r) =>
       r.comment.text.normalize().toLowerCase().includes(needle) &&
       (filter === "All" ||
-        (filter === "Pending" && !r.replied) ||
+        (filter === "Pending" && !r.replied && !r.pageReply) ||
+        (filter === "Page replies" && r.pageReply) ||
+        (filter === "Check source" && r.analysis.evidence) ||
         (filter === "Replied" && r.replied) ||
         (filter === "Questions" && r.question) ||
         (filter === "Flagged" && (r.spam || r.comment.hidden))),
@@ -171,6 +190,7 @@ export function FacebookInbox({
                 busy || running || !fb.ready || fb.status === "Reconnect"
               }
               onClick={async () => {
+                setFailed(undefined);
                 setSyncError("");
                 setRunning(true);
                 try {
@@ -188,7 +208,8 @@ export function FacebookInbox({
         <small>
           Local admins can import up to 50 recent top-level comments for the
           whole team. Replied means a teammate recorded a shared link. Check
-          Facebook before posting manually.
+          Page reply looks at up to 50 visible replies on one comment. A match
+          is separate from team approval. Verify on Facebook before posting.
         </small>
         {fb.status === "Reconnect" && (
           <p className="fb-warning">Reconnect by Page ID to sync again.</p>
@@ -236,8 +257,8 @@ export function FacebookInbox({
               ))}
             </select>
             <small role="status">
-              {visible.length} of {rows.length} · {pending} pending ·{" "}
-              {rows.length - pending} replied
+              {visible.length} of {rows.length} · {pending} pending · {recorded}{" "}
+              replied{pageOnly > 0 && " · " + pageOnly + " Page only"}
             </small>
           </div>
           {!visible.length && (
@@ -253,98 +274,187 @@ export function FacebookInbox({
               </button>
             </div>
           )}
-          {visible.map(({ key, comment, item, analysis, spam, replied }) => (
-            <article key={key} className="fb-comment">
-              <div className="fb-post-top">
-                <span className={"tag " + (replied ? "t4" : "t0")}>
-                  {replied ? "Replied" : "Pending"}
-                </span>
-                <time dateTime={comment.created}>{stamp(comment.created)}</time>
-                <a
-                  href={facebookCommentLink(key)}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  View comment <ExternalLink size={14} />
-                </a>
-              </div>
-              <p dir="auto">
-                {comment.text ||
-                  "No text available. Check the original on Facebook."}
-              </p>
-              {comment.hidden && (
-                <small className="fb-warning">
-                  Possible personal details hidden before saving. Avoid quoting
-                  private information.
-                </small>
-              )}
-              {comment.truncated && (
-                <small>
-                  Long comment shortened. Read the full text on Facebook.
-                </small>
-              )}
-              {spam && (
-                <small className="fb-warning">
-                  Possible spam. Review the original before engaging. Avoid
-                  unknown links.
-                </small>
-              )}
-              {item && item.incoming !== comment.text && (
-                <small className="fb-warning">
-                  The comment has changed since this draft was saved. Check the
-                  original.
-                </small>
-              )}
-              <div className="fb-feed-top">
-                <small>
-                  {comment.text && !comment.hidden && (
-                    <>
-                      Likely tone · {analysis.tone} / {analysis.intent}
-                    </>
-                  )}
-                  {item && (
-                    <strong>
-                      {" "}
-                      · {item.writer} · {item.state}
-                    </strong>
-                  )}
-                </small>
-                {item ? (
-                  <button disabled={busy} onClick={() => open(item)}>
-                    Open reply
-                  </button>
-                ) : (
-                  comment.text &&
-                  desk.me.role !== "Viewer" && (
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        compose({
-                          kind: "Reply",
-                          platform: "Facebook",
-                          station: "",
-                          title: "Facebook reply · " + stamp(comment.created),
-                          incoming: comment.text,
-                          body: spam || comment.truncated ? "" : analysis.reply,
-                          category: "Feedback",
-                          source: "",
-                          facebook_comment: key,
-                        })
-                      }
-                    >
-                      <PenLine size={16} /> Draft reply
-                    </button>
-                  )
+          {visible.map(
+            ({ key, comment, item, analysis, spam, replied, pageReply }) => (
+              <article key={key} className="fb-comment">
+                <div className="fb-post-top">
+                  <span
+                    className={"tag " + (replied || pageReply ? "t4" : "t0")}
+                  >
+                    {replied
+                      ? "Replied"
+                      : pageReply
+                        ? "Page replied"
+                        : "Pending"}
+                  </span>
+                  <time dateTime={comment.created}>
+                    {stamp(comment.created)}
+                  </time>
+                  <a
+                    href={facebookCommentLink(key)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    View comment <ExternalLink size={14} />
+                  </a>
+                </div>
+                <p dir="auto">
+                  {comment.text ||
+                    "No text available. Check the original on Facebook."}
+                </p>
+                {comment.hidden && (
+                  <small className="fb-warning">
+                    Possible personal details hidden before saving. Avoid
+                    quoting private information.
+                  </small>
                 )}
-              </div>
-              {!item && comment.text && !spam && !comment.truncated && (
-                <details>
-                  <summary>Suggested Hindi reply</summary>
-                  <p lang="hi">{analysis.reply}</p>
-                </details>
-              )}
-            </article>
-          ))}
+                {comment.truncated && (
+                  <small>
+                    Long comment shortened. Read the full text on Facebook.
+                  </small>
+                )}
+                {spam && (
+                  <small className="fb-warning">
+                    Possible spam. Review the original before engaging. Avoid
+                    unknown links.
+                  </small>
+                )}
+                {analysis.evidence && (
+                  <small className="fb-warning">
+                    Check the source before repeating or disputing this claim.
+                  </small>
+                )}
+                {analysis.multiple && (
+                  <small>
+                    Several questions or topics detected. Review each point.
+                  </small>
+                )}
+                {item && item.incoming !== comment.text && (
+                  <small className="fb-warning">
+                    The comment has changed since this draft was saved. Check
+                    the original.
+                  </small>
+                )}
+                {(canSync || comment.replyCheck) && (
+                  <div className="fb-feed-top">
+                    <small role="status">
+                      {comment.replyCheck ? (
+                        <>
+                          {pageReply
+                            ? "Page ID matched a reply"
+                            : "No Page reply confirmed. Some replies or authors may be unavailable."}
+                          {" · "}
+                          {stamp(comment.replyCheck.checked)}
+                        </>
+                      ) : (
+                        "Already answered on Facebook?"
+                      )}
+                    </small>
+                    {canSync && (
+                      <button
+                        className="text"
+                        disabled={
+                          busy ||
+                          !!checking ||
+                          running ||
+                          !fb.ready ||
+                          fb.status === "Reconnect"
+                        }
+                        onClick={async () => {
+                          setChecking(comment.id);
+                          setFailed(undefined);
+                          try {
+                            const message = await checkReply(
+                              post.id,
+                              comment.id,
+                              thread.synced,
+                            );
+                            if (message) setFailed({ id: comment.id, message });
+                          } finally {
+                            setChecking("");
+                          }
+                        }}
+                      >
+                        {checking === comment.id
+                          ? "Checking…"
+                          : comment.replyCheck
+                            ? "Recheck Page reply"
+                            : "Check Page reply"}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {failed?.id === comment.id && (
+                  <small role="alert" className="fb-warning">
+                    {failed.message}
+                  </small>
+                )}
+                <div className="fb-feed-top">
+                  <small>
+                    {comment.text && !comment.hidden && (
+                      <>
+                        Likely tone · {analysis.tone} / {analysis.intent}
+                      </>
+                    )}
+                    {item && (
+                      <strong>
+                        {" "}
+                        · {item.writer} · {item.state}
+                      </strong>
+                    )}
+                  </small>
+                  {item ? (
+                    <button disabled={busy} onClick={() => open(item)}>
+                      Open reply
+                    </button>
+                  ) : (
+                    comment.text &&
+                    desk.me.role !== "Viewer" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            pageReply &&
+                            !confirm(
+                              "A Page reply was detected. Start a follow-up draft after checking the conversation?",
+                            )
+                          )
+                            return;
+                          compose({
+                            kind: "Reply",
+                            platform: "Facebook",
+                            station: "",
+                            title: "Facebook reply · " + stamp(comment.created),
+                            incoming: comment.text,
+                            body:
+                              pageReply || spam || comment.truncated
+                                ? ""
+                                : analysis.reply,
+                            category: "Feedback",
+                            source: "",
+                            facebook_comment: key,
+                          });
+                        }}
+                      >
+                        <PenLine size={16} />{" "}
+                        {pageReply ? "Draft follow-up" : "Draft reply"}
+                      </button>
+                    )
+                  )}
+                </div>
+                {!item &&
+                  !pageReply &&
+                  comment.text &&
+                  !spam &&
+                  !comment.truncated && (
+                    <details>
+                      <summary>Suggested Hindi reply</summary>
+                      <p lang="hi">{analysis.reply}</p>
+                    </details>
+                  )}
+              </article>
+            ),
+          )}
         </>
       )}
     </section>

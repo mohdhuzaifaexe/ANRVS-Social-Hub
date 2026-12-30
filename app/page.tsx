@@ -340,8 +340,8 @@ export default function Home() {
       return result?.stationKey;
     } catch (e) {
       const message = e instanceof Error ? e.message : "Please retry.";
+      if (data?.action === "facebookComments" || data?.action === "facebookCheckReply") return message;
       setError(message);
-      if (data?.action === "facebookComments") return message;
     } finally {
       setBusy(false);
     }

@@ -109,6 +109,32 @@ test("questions, mixed complaints, support and possible personal data", () => {
   assert.equal(result.sensitive, true);
   assert.doesNotMatch(result.reply, /९८७६५/);
 });
+test("standalone Hindi and Hinglish compliments get a short thank-you", () => {
+  for (const text of [
+    "ATI sundar",
+    "  Ati   Sunder hai! 👏",
+    "बहुत सुन्दर है।",
+    "अति सुंदर",
+    "अतिसुन्दर 🙏",
+    "❤️ bahut sundar",
+  ]) {
+    const result = analyzeComment(text);
+    assert.equal(result.tone, "Supportive", text);
+    assert.equal(result.intent, "Support", text);
+    assert.match(result.reply, /धन्यवाद/);
+    assert.doesNotMatch(result.reply, /[?？]|मांग|समर्थन/);
+  }
+});
+
+test("names, negation and longer comments do not trigger a praise reply", () => {
+  for (const text of ["Sundar Nagar", "सुंदर नहीं है", "ati sundar nahi hai"])
+    assert.equal(analyzeComment(text).tone, "Neutral", text);
+  assert.equal(analyzeComment("अति सुंदर, ट्रेन कब चलेगी?").intent, "Date or approval");
+  assert.equal(analyzeComment("ATI sundar, pani nahi hai").intent, "Complaint");
+  assert.equal(analyzeComment("अति सुंदर, सब झूठ है").intent, "Skepticism");
+  assert.equal(analyzeComment("ATI sundar 9876543210").intent, "Privacy");
+});
+
 test("possible approvals trigger an evidence reminder without a verdict", () => {
   assert.match(
     sourceHint({ ...post, body: "परियोजना मंज़ूर हो गई", source: "" }),
@@ -116,4 +142,62 @@ test("possible approvals trigger an evidence reminder without a verdict", () => 
   );
   assert.match(sourceHint({ ...post, category: "Official update" }), /scope/);
   assert.equal(sourceHint(post), "");
+});
+
+test("skepticism and source requests invite verification without a verdict", () => {
+  for (const c of ["सब झूठ है", "ye sab jhooth hai", "फर्जी खबर", "fake news"]) {
+    const result = analyzeComment(c);
+    assert.equal(result.tone, "Negative");
+    assert.equal(result.intent, "Skepticism");
+    assert.equal(result.evidence, true);
+    assert.match(result.reply, /जाँच/);
+    assert.doesNotMatch(result.reply, /झूठ|समर्थन/);
+  }
+  assert.equal(analyzeComment("source kya hai?").intent, "Source request");
+  assert.equal(analyzeComment("मंजूरी मिल गई").intent, "Claim to verify");
+  assert.equal(analyzeComment("यह झूठ नहीं है").evidence, false);
+  assert.equal(analyzeComment("अकबरपुर जंक्शन").question, false);
+});
+test("a critical chord line question addresses the route and the extension separately", () => {
+  const r = analyzeComment(
+    "तो फिर क्या टांडा से जो कार्ड लाइन कटेहरी के लिए जा रही है तो क्या टांडा से कुछ गाड़ियां सीधे कटेहरी से अयोध्या और लखनऊ कानपुर होते हुए दिल्ली तक जाएगी और यदि नहीं जाती है तो फिर बकवास है या तो फिर बस्ती गोरखपुर से आगे जा तक जाए",
+  );
+  assert.equal(r.intent, "Question + Complaint");
+  assert.ok(r.multiple && r.question);
+  for (const word of ["सर्वे", "मंज़ूरी", "दिल्ली", "बस्ती", "गोरखपुर", "आधिकारिक"])
+    assert.ok(r.reply.includes(word));
+  assert.doesNotMatch(r.reply, /प्लेटफॉर्म|बकवास|जाएगी|मंज़ूरी मिल गई/);
+  const simple = analyzeComment(
+    "Tanda se Delhi tak chord line par sidhi train chalegi kya",
+  );
+  assert.match(simple.reply, /दिल्ली/);
+  assert.doesNotMatch(simple.reply, /गोरखपुर/);
+  assert.equal(simple.multiple, false);
+});
+test("questions and complaints keep context, sensitive details take priority", () => {
+  const r = analyzeComment(
+    "coach indicator not working, kya kare? Pani bhi nahi hai",
+  );
+  assert.equal(r.intent, "Question + Complaint");
+  assert.ok(r.multiple && r.reply.includes("कोच") && r.reply.includes("पेयजल"));
+  assert.match(
+    analyzeComment("टांडा से अकबरपुर के लिए यात्री ट्रेन कब चलेगी?").reply,
+    /टांडा–अकबरपुर/,
+  );
+  assert.match(analyzeComment("क्या 12591 यहां रुकेगी?").reply, /ठहराव/);
+  assert.doesNotMatch(analyzeComment("क्या 12591 यहां रुकेगी?").reply, /नंबर बताएं/);
+  const hidden = analyzeComment("PNR ९८७६५४३२१० fake news? Delhi kab?");
+  assert.equal(hidden.intent, "Privacy");
+  assert.equal(hidden.evidence, false);
+  assert.doesNotMatch(hidden.reply, /९८७६५|दिल्ली/);
+});
+
+test("a denied rumour is not a complaint, missing facilities and train dates remain distinct", () => {
+  assert.equal(analyzeComment("यह झूठ नहीं है").tone, "Neutral");
+  assert.equal(analyzeComment("लिफ्ट नहीं है").intent, "Complaint");
+  assert.equal(analyzeComment("pani bhi nahi hai").intent, "Complaint");
+  const water = analyzeComment("यात्री को पानी कब मिलेगा?");
+  assert.match(water.reply, /पेयजल/);
+  assert.doesNotMatch(water.reply, /ट्रेन/);
+  assert.equal(analyzeComment("क्या बता सकते हैं ट्रेन कब चलेगी?").multiple, false);
 });

@@ -105,8 +105,10 @@ function readGraph(
   if (feed) url.searchParams.set("limit", "25");
   if (comments) {
     url.searchParams.set("limit", "50");
-    url.searchParams.set("filter", "toplevel");
-    url.searchParams.set("order", "reverse_chronological");
+    if (fields !== replyFields) {
+      url.searchParams.set("filter", "toplevel");
+      url.searchParams.set("order", "reverse_chronological");
+    }
   }
   if (after) url.searchParams.set("after", after);
   const secret = process.env.META_APP_SECRET;
@@ -412,6 +414,46 @@ async function publishedPosts(
   );
 }
 
+// A separate, explicit read for one cached comment. Never persist the reply
+// payload, names, actor IDs or paging URLs. Missing authors prove nothing.
+const replyFields = "from{id},is_private";
+const replyList = z.object({
+  data: z
+    .array(
+      z.object({
+        from: z.object({ id: idSchema.nullish() }).nullish(),
+        is_private: z.boolean().nullish(),
+      }),
+    )
+    .max(50),
+});
+async function probeReplies(
+  id: string,
+  comment: string,
+  access: string,
+  read: ReadGraph,
+  deadline: number,
+) {
+  try {
+    const result = replyList.safeParse(
+      await read(comment + "/comments", replyFields, access, deadline),
+    );
+    if (!result.success) throw transient();
+    return {
+      checked: new Date().toISOString(),
+      found: result.data.data.some(
+        (r) => r.from?.id === id && r.is_private !== true,
+      ),
+    };
+  } catch (e) {
+    if (e instanceof PageError && e.denied && e.status === 400) throw e;
+    throw new PageError(
+      "Could not verify this reply. Open View comment and check Facebook. Any previous result is unchanged.",
+      e instanceof PageError && e.status === 403 ? 403 : 502,
+    );
+  }
+}
+
 const commentList = z.object({
   data: z
     .array(
@@ -557,6 +599,7 @@ export async function facebookAction(
       "facebookCheck",
       "facebookSync",
       "facebookComments",
+      "facebookCheckReply",
       "facebookDisconnect",
     ])
     .parse(input.action);
@@ -635,9 +678,24 @@ export async function facebookAction(
     };
   }
   const post =
-    action === "facebookComments" ? postId.parse(input.postId) : null;
+    action === "facebookComments" || action === "facebookCheckReply"
+      ? postId.parse(input.postId)
+      : null;
   if (post && !row.feed?.some((item: FacebookPost) => item.id === post))
     throw new PageError("Select a post from the current Facebook feed.", 409);
+  const snapshot: CommentThread | undefined = post
+    ? row.comment_threads?.[post]
+    : undefined;
+  const target =
+    action === "facebookCheckReply" ? postId.parse(input.commentId) : null;
+  const current = target
+    ? snapshot?.comments.find((c) => c.id === target)
+    : undefined;
+  if (target && (!current || snapshot?.synced !== input.synced))
+    throw new PageError(
+      "Comments changed. Refresh the workspace and try again.",
+      409,
+    );
   let name: string;
   let access: string;
   try {
@@ -657,16 +715,35 @@ export async function facebookAction(
   if (post) {
     // The connection lock also serializes feed replacement and disconnect.
     // Updating one thread leaves the feed revision and other open threads valid.
-    const comments = await readComments(post, access, read, deadline);
-    const thread: CommentThread = {
-      synced: new Date().toISOString(),
-      comments,
-    };
+    let thread: CommentThread;
+    if (target && current && snapshot) {
+      const replyCheck = await probeReplies(id, target, access, read, deadline);
+      thread = {
+        synced: snapshot.synced,
+        comments: snapshot.comments.map((c) =>
+          c.id === target ? { ...c, replyCheck } : c,
+        ),
+      };
+    } else {
+      const comments = await readComments(post, access, read, deadline);
+      // Keep dated checks only for the same unchanged comment.
+      for (const comment of comments) {
+        const prior = snapshot?.comments.find(
+          (c) => c.id === comment.id && c.text === comment.text,
+        );
+        if (prior?.replyCheck) comment.replyCheck = prior.replyCheck;
+      }
+      thread = { synced: new Date().toISOString(), comments };
+    }
     await c.query(
       "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb),name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp() WHERE slot=1",
       [post, JSON.stringify(thread), name],
     );
-    await event("synced Facebook comments · " + comments.length);
+    if (target) {
+      await event("checked for a Facebook Page reply");
+      return { replyChecked: true };
+    }
+    await event("synced Facebook comments · " + thread.comments.length);
     return { commentsSynced: true };
   }
   if (action === "facebookSync") {

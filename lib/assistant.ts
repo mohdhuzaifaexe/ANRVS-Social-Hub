@@ -353,59 +353,247 @@ export function sourceHint(d: Draft) {
   return "Check the linked document for the exact date, wording and scope. A survey or proposal does not establish final approval.";
 }
 
+// Use fixed wording for public suggestions. Never interpolate untrusted claims,
+// numbers, destinations or contact details from a comment into a reply.
+const facilityReplies: Record<string, string> = {
+  DrinkingWater:
+    "पेयजल की दिक्कत किस प्लेटफॉर्म पर है? पानी उपलब्ध नहीं है या आरओ मशीन खराब है?",
+  CoachGuidance:
+    "कोच इंडिकेटर की समस्या समझने के लिए ट्रेन नंबर, प्लेटफॉर्म और यात्रा का समय बताएं। टिकट या पीएनआर साझा न करें।",
+  CleanStations:
+    "सफाई या शौचालय की दिक्कत किस प्लेटफॉर्म पर और किस समय हुई? पास का कोई पहचान चिह्न बता सकें तो मदद मिलेगी।",
+  AccessibleRailways:
+    "कृपया बताएं कि किस प्लेटफॉर्म पर आने-जाने में दिक्कत हुई और किस सुविधा में सुधार चाहिए।",
+  PassengerAmenities:
+    "बैठने या छाया की सुविधा किस प्लेटफॉर्म के किस हिस्से में सबसे अधिक ज़रूरी है?",
+  RailTickets:
+    "टिकट लेने में परेशानी काउंटर पर हुई या मशीन पर? कृपया समय बताएं और बुकिंग की निजी जानकारी साझा न करें।",
+};
+
 export function analyzeComment(input: string) {
-  const c = input.trim().normalize("NFC");
+  const c = input.trim().normalize("NFC").replace(/\s+/gu, " ");
+  const sensitive =
+    /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
+      c,
+    );
+  if (sensitive)
+    return {
+      sensitive,
+      tone: "Neutral",
+      intent: "Privacy",
+      question: false,
+      evidence: false,
+      multiple: false,
+      reply:
+        "कृपया सार्वजनिक टिप्पणी से अपना फोन नंबर, पीएनआर या अन्य निजी जानकारी हटा दें। समस्या का संक्षिप्त विवरण ही साझा करें।",
+    };
+
+  // Match the whole compliment so "Sundar Nagar" and "सुंदर नहीं है" stay distinct.
+  const praise =
+    /^[\s👏🙏👍❤\uFE0F]*(?:(?:अति|बहुत|बेहद|ati|bahut|bahot|bohot) ?)?(?:सुंदर|सुन्दर|sundar|sunder)(?: (?:है|hai))?[\s!।.👏🙏👍❤\uFE0F]*$/iu.test(c);
+  if (praise)
+    return {
+      sensitive,
+      tone: "Supportive",
+      intent: "Support",
+      question: false,
+      evidence: false,
+      multiple: false,
+      reply: "आपके उत्साहवर्धक शब्दों के लिए बहुत धन्यवाद।",
+    };
+
+  const doubt =
+    /झूठ|फ़?र्ज़?ी|अफ़?वाह|भ्रामक|गलत खबर|गलत जानकारी|सब धोखा|सब दिखावा|सब नाटक|\b(?:jh?oo?th|jh?uth?|jhooth|farzi|fake|rumou?rs?|lies?|misleading|galat (?:khabar|jaankari))\b/iu.test(
+      c,
+    ) &&
+    !/(?:झूठ|फ़?र्ज़?ी|अफ़?वाह)\s*नहीं|\bnot (?:a )?fake\b|\b(?:fake|jhooth|farzi) nahi\b/iu.test(
+      c,
+    );
+  const proof =
+    /सबूत|प्रमाण|स्रोत|सोर्स|आदेश दिखा|\b(?:proof|source|evidence|sab[uo]+t)\b/iu.test(
+      c,
+    );
   const support =
-    !/समर्थन नहीं|नहीं करते|do not support|don.t support/iu.test(c) &&
-    /धन्यवाद|शुक्रिया|समर्थन|बहुत अच्छा|बधाई|thanks?|support|shukriya|dhanyavad|बढ़िया|👍/iu.test(
+    !/समर्थन नहीं|नहीं करते|do not support|don.t support|support nahi/iu.test(c) &&
+    /धन्यवाद|शुक्रिया|समर्थन|बहुत अच्छा|बधाई|बढ़िया|👍|\b(?:thanks?|support|shukriya|dhanyavad|dhanyawad|badhiya|bahut achha)\b/iu.test(
+      c,
+    );
+  const missingFacility =
+    /(?:पानी|शौचालय|लिफ्ट|बेंच|इंडिकेटर|सफाई|कोच|पेयजल|शेड|सुविधा|water|paani|pani|lift|toilet|bench|indicator|safai|shed|suvidha)\s+(?:भी |bhi )?(?:नहीं|nahi|nhi)(?![\p{L}\p{M}])/iu.test(
       c,
     );
   const complaint =
-    /खराब|समस्या|दिक्कत|शिकायत|बंद|नहीं (?:है|चल|मिल|काम)|काम नहीं|बेकार|बकवास|परेशान|गंद|चालू नहीं|दुर्भाग्य|समर्थन नहीं|problem|complaint|broken|bad service|not working|dikkat|nahi|kharab|bekar|ganda|band hai/i.test(
+    missingFacility ||
+    (/खराब|समस्या|दिक्कत|शिकायत|बंद|नहीं (?:चल|मिल|काम)|काम नहीं|बेकार|बकवास|परेशान|गंद|चालू नहीं|दुर्भाग्य|समर्थन नहीं|कोई फायदा नहीं|\b(?:problems?|complaints?|broken|bad service|not working|dikkat|kharab|bekar|bakwaas|bakwas|ganda|band hai|kaam nahi|nahi (?:chal|mil|kar)|no water|no use)\b/iu.test(
+      c,
+    ) &&
+      !/^(?:कोई )?(?:समस्या|शिकायत|दिक्कत) नहीं(?: है)?[।.!]*$/u.test(c));
+  const timing =
+    /(?:^|[^\p{L}\p{M}])कब(?:से|तक)?(?![\p{L}\p{M}])|तारीख|तिथि|किस दिन|\b(?:kab|kabse|kabtak|when|date|tarikh|tareekh)\b/iu.test(
       c,
     );
-  const sensitive =
-    /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]+@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(c);
-  const check =
-    /(?:^|[^\p{L}\p{M}])कब(?:से|तक)?(?![\p{L}\p{M}])|मंजू|मंज़ू|सर्वे|घोषणा|तारीख|तिथि|शुरू|स्वीकृत|बहाली|चलेगी|\b(?:kab|kabse|kabtak|when|date|approved|start|survey|shuru|chalegi|manjur|confirm)\b/iu.test(
+  const approval =
+    /मंज़?ू|सर्वे|घोषणा|स्वीकृ|शुरू|बहाली|चलेगी|\b(?:approved?|approval|start|survey|shuru|chalegi|manjur|manzoor|manzuri|confirm|sanctioned)\b/iu.test(
       c,
     );
-  const question =
-    /[?？]|क्यों|कैसे|कहाँ|कहां|क्या|\b(?:kaise|kya|kyu|why|where|how)\b/iu.test(c);
-  const topic = topics.find(([re]) => re.test(c))?.[1];
-  const tone = complaint
-    ? support
-      ? "Mixed"
-      : "Concerned"
-    : support
-      ? "Supportive"
-      : "Neutral";
-  const intent = sensitive
-    ? "Privacy"
-    : check
-      ? "Date or approval"
-      : complaint
-        ? "Complaint"
-        : question
-          ? "Question"
-          : support
-            ? "Support"
-            : "Feedback";
-  const reply = sensitive
-    ? "कृपया सार्वजनिक टिप्पणी से अपना फोन नंबर, पीएनआर या अन्य निजी जानकारी हटा दें। समस्या का संक्षिप्त विवरण ही साझा करें।"
-    : check
-      ? "आपका सवाल महत्वपूर्ण है। सेवा शुरू होने की तारीख या मंज़ूरी की पुष्टि के लिए रेलवे का आधिकारिक आदेश ज़रूरी है। संबंधित सार्वजनिक सूचना का लिंक हो तो कृपया साझा करें।"
-      : complaint
-        ? "आपकी परेशानी समझते हैं। कृपया स्टेशन, प्लेटफॉर्म और समय बताएं। " +
-          (topic?.[2] === "CoachGuidance" ? "ट्रेन नंबर भी उपयोगी होगा। " : "") +
-          "निजी जानकारी साझा न करें।"
-        : question
-          ? "सवाल के लिए धन्यवाद। " +
-            (topic?.[2] === "TrainStoppage"
-              ? "कृपया ट्रेन का नाम या नंबर और स्टेशन बताएं।"
-              : "कृपया स्टेशन और संबंधित सुविधा या मार्ग का नाम बताएं ताकि सवाल सही ढंग से समझ सकें।")
-          : support
-            ? "आपके समर्थन के लिए धन्यवाद। यात्रियों के सुझाव हमारी मांगों को स्पष्ट बनाने में मदद करते हैं।"
-            : "अपनी बात साझा करने के लिए धन्यवाद। आपके अनुसार सबसे पहले क्या सुधार होना चाहिए?";
-  return { tone, intent, reply, sensitive };
+  const asks =
+    /[?？]|क्यों|कैसे|कहाँ|कहां|क्या|कितन|किस (?:लिए|दिन|रूट|स्टेशन)|कौन|\b(?:kaise|kya|kyu|kyun|kyon|kaha|kahan|kaun|kitna|why|where|how|which|will|is it)\b/iu.test(
+      c,
+    );
+  const claim =
+    /मंज़?ूरी मिल|मंज़?ूर हो|स्वीकृत हो|हरी झंडी मिल|सर्वे पूरा|उद्घाटन हो|कल से|तय हो गई|पक्का चलेगी|\b(?:approved|confirmed|sanctioned|manzuri mil|kal se|will start|survey complete)\b/iu.test(
+      c,
+    );
+  const question = asks || timing || (approval && !claim && !complaint);
+  const evidence = doubt || proof || claim;
+  const tone = doubt
+    ? "Negative"
+    : complaint
+      ? support
+        ? "Mixed"
+        : "Concerned"
+      : support
+        ? "Supportive"
+        : "Neutral";
+  const intent = doubt
+    ? "Skepticism"
+    : question && complaint
+      ? "Question + Complaint"
+      : proof
+        ? "Source request"
+        : claim && !question
+          ? "Claim to verify"
+          : (timing || approval) && question
+            ? "Date or approval"
+            : complaint
+              ? "Complaint"
+              : question
+                ? "Question"
+                : support
+                  ? "Support"
+                  : "Feedback";
+
+  const chord =
+    /(?:कॉ|को)र्ड|कार्ड लाइन|\b(?:chord|cord|card|kord) line\b/iu.test(c);
+  const basti = /बस्ती|\bbasti\b/iu.test(c);
+  const gorakhpur = /गोरखपुर|\bgorakhpur\b/iu.test(c);
+  const delhi = /दिल्ली|\b(?:delhi|dilli)\b/iu.test(c);
+  const tanda = /टांडा|टाण्डा|टाँडा|\btanda\b/iu.test(c);
+  const akbarpur = /अकबरपुर|\bakbarpur\b/iu.test(c);
+  const extension =
+    basti && (tanda || gorakhpur || chord || /लाइन|रेल संपर्क|\bline\b/iu.test(c));
+  const direct =
+    /सीधे|सीधी|सीधा|गाड़ि|गाड़ी|यात्री सेवा|ट्रेन|मेमू|\b(?:direct|seedhi|sidhi|train|memu|passenger)\b/iu.test(
+      c,
+    );
+  const stop = /ठहराव|स्टॉपेज|रुकेगी|\b(?:stoppage|halt|rukegi|thehrav)\b/iu.test(
+    c,
+  );
+  const facilities = topics
+    .filter(([re, t]) => re.test(c) && Object.hasOwn(facilityReplies, t[2]))
+    .map(([, t]) => t[2]);
+  const lines: string[] = [];
+  if (doubt || proof) {
+    lines.push(
+      doubt
+        ? "आपको किस जानकारी पर संदेह है? कृपया वह बिंदु बताएं ताकि मूल दस्तावेज़ से उसकी जाँच की जा सके।"
+        : "कृपया बताएं कि किस दावे का स्रोत चाहिए। आदेश की तारीख और संदर्भ संख्या से उसकी पुष्टि की जा सकती है।",
+    );
+  }
+  if (chord && (question || complaint || claim || doubt)) {
+    lines.push(
+      "कॉर्ड लाइन का सर्वे पूरा होने से अपने आप निर्माण की मंज़ूरी या यात्री ट्रेन चलाने का फैसला नहीं हो जाता।",
+    );
+    if (delhi || direct)
+      lines.push(
+        (tanda ? "टांडा से " : "") +
+          (delhi ? "दिल्ली तक " : "") +
+          "सीधी ट्रेन चलेगी या नहीं, इसकी पुष्टि रेलवे की आधिकारिक सूचना से ही होगी।",
+      );
+  }
+  if (extension && (question || complaint || claim || chord))
+    lines.push(
+      (tanda ? "टांडा से बस्ती" : "बस्ती") +
+        (gorakhpur ? " और आगे गोरखपुर" : "") +
+        " तक रेल संपर्क की मांग अलग है। इस पर भी रेलवे से स्पष्ट जानकारी मिलनी चाहिए।",
+    );
+  if (stop && (question || complaint || claim)) {
+    lines.push(
+      "ठहराव की पुष्टि रेलवे की आधिकारिक समय-सारिणी या आदेश से होगी।" +
+        (/[0-9०-९]{5}/u.test(c) ? "" : " कृपया ट्रेन का नाम या नंबर बताएं।"),
+    );
+  }
+  if (
+    !chord &&
+    !stop &&
+    !extension &&
+    direct &&
+    (timing || approval || delhi)
+  ) {
+    const service =
+      tanda && akbarpur
+        ? "टांडा–अकबरपुर यात्री सेवा"
+        : delhi
+          ? tanda
+            ? "टांडा से दिल्ली के लिए सीधी ट्रेन"
+            : "दिल्ली के लिए सीधी ट्रेन"
+          : tanda
+            ? "टांडा से यात्री सेवा"
+            : "यात्री ट्रेन";
+    lines.push(
+      service +
+        " के शुरू होने की तारीख और समय की पुष्टि रेलवे की आधिकारिक सूचना से ही होगी। संबंधित आदेश का लिंक हो तो कृपया साझा करें।",
+    );
+  }
+  if (facilities.length && timing && !complaint && !lines.length) {
+    const labels: Record<string, string> = {
+      DrinkingWater: "पेयजल",
+      CoachGuidance: "कोच इंडिकेटर",
+      CleanStations: "सफाई और शौचालय",
+      AccessibleRailways: "प्लेटफॉर्म तक पहुँच",
+      PassengerAmenities: "बैठने और छाया",
+      RailTickets: "टिकट",
+    };
+    lines.push(
+      facilities.map((k) => labels[k]).join(" और ") +
+        " को लेकर आपका सवाल समझ में आया। कृपया स्टेशन और प्लेटफॉर्म बताएं। काम पूरा होने की तारीख के लिए रेलवे की आधिकारिक सूचना ज़रूरी है।",
+    );
+  } else if ((complaint || question) && !doubt)
+    for (const key of facilities.slice(0, 2)) lines.push(facilityReplies[key]);
+  if (!lines.length && (timing || approval || claim))
+    lines.push(
+      "इसकी पुष्टि के लिए रेलवे का आधिकारिक आदेश ज़रूरी है। कृपया उपलब्ध सूचना का लिंक या पत्र संख्या साझा करें।",
+    );
+  if (!lines.length && complaint)
+    lines.push(
+      "आपकी परेशानी समझते हैं। कृपया स्टेशन, संबंधित सुविधा और समय बताएं। निजी जानकारी साझा न करें।",
+    );
+  if (!lines.length && question)
+    lines.push(
+      "सवाल के लिए धन्यवाद। कृपया संबंधित स्टेशन या मार्ग और अपनी प्राथमिकता बताएं ताकि हम आपकी बात सही समझ सकें।",
+    );
+  if (!lines.length)
+    lines.push(
+      support
+        ? "आपके समर्थन के लिए धन्यवाद। यात्रियों के सुझाव हमारी मांगों को स्पष्ट बनाने में मदद करते हैं।"
+        : "अपनी बात साझा करने के लिए धन्यवाद। आपके अनुसार सबसे पहले क्या सुधार होना चाहिए?",
+    );
+  const multiple =
+    question &&
+    (facilities.length > 1 ||
+      (chord && extension) ||
+      (c.match(/[?？]+/gu)?.length ?? 0) > 1 ||
+      (c.match(/क्या|\bkya\b/giu)?.length ?? 0) > 1 ||
+      (c.match(
+        /क्यों|(?<![\p{L}\p{M}])कब(?![\p{L}\p{M}])|\b(?:kyun|why|kab)\b/giu,
+      )?.length ?? 0) > 1);
+  return {
+    tone,
+    intent,
+    reply: lines.join(" "),
+    sensitive,
+    question,
+    evidence,
+    multiple,
+  };
 }

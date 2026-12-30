@@ -652,3 +652,119 @@ test("comment failures keep the last good snapshot, feed rotation and disconnect
   });
   assert.deepEqual(db.row.comment_threads, {});
 });
+
+async function probe(db, response, change = {}) {
+  return facebookAction(
+    db,
+    admin,
+    {
+      action: "facebookCheckReply",
+      pageId: page.id,
+      revision: db.row.revision,
+      postId: original.id,
+      commentId: message.id,
+      synced: db.row.comment_threads[original.id].synced,
+      ...change,
+    },
+    (path, fields, bearer) => {
+      if (path === "me") return directGraph(path, fields, bearer);
+      assert.equal(path, message.id + "/comments");
+      assert.equal(fields, "from{id},is_private");
+      assert.equal(bearer, access);
+      return response();
+    },
+  );
+}
+test("only a matching Page ID signals a reply and provider details never reach the cache", async () => {
+  const db = await commentStore();
+  const load = () => ({ data: [message, { ...message, id: "987_2" }] });
+  await importThread(db, load);
+  const thread = () => db.row.comment_threads[original.id];
+  const prior = structuredClone(thread());
+  const response = await probe(db, () => ({
+    data: [
+      { from: { id: "8", name: "unrelated user" } },
+      {
+        from: { id: page.id, name: "another name" },
+        message: "private body",
+        id: "987_200",
+      },
+    ],
+    paging: { next: "sensitive URL" },
+  }));
+  assert.deepEqual(response, { replyChecked: true });
+  const status = thread().comments[0].replyCheck;
+  assert.equal(status.found, true);
+  assert.ok(Date.parse(status.checked) > 0);
+  prior.comments[0].replyCheck = status;
+  assert.deepEqual(thread(), prior);
+  assert.doesNotMatch(
+    JSON.stringify([thread(), db.events]),
+    /987_200|private body|sensitive URL|another name|unrelated user/,
+  );
+  await importThread(db, load);
+  assert.deepEqual(thread().comments[0].replyCheck, status);
+  await importThread(db, () => ({ data: [{ ...message, message: "edited" }] }));
+  assert.equal(thread().comments[0].replyCheck, undefined);
+});
+test("missing actors, private replies and equal display names do not confirm a match", async () => {
+  const db = await commentStore();
+  await importThread(db, () => ({ data: [message] }));
+  await probe(db, () => ({
+    data: [
+      { from: null },
+      {},
+      { from: { name: page.name, id: "321" } },
+      { from: { id: page.id }, is_private: true },
+    ],
+  }));
+  assert.equal(
+    db.row.comment_threads[original.id].comments[0].replyCheck.found,
+    false,
+  );
+});
+test("stale reply checks stop locally and a failed read preserves the previous check", async () => {
+  const db = await commentStore();
+  await importThread(db, () => ({ data: [message] }));
+  let calls = 0;
+  for (const mutation of [
+    { commentId: "123_1" },
+    { commentId: "../me" },
+    { synced: "old" },
+    { postId: "123" },
+    { revision: 0 },
+  ]) {
+    await assert.rejects(
+      facebookAction(
+        db,
+        admin,
+        {
+          action: "facebookCheckReply",
+          pageId: page.id,
+          postId: original.id,
+          commentId: message.id,
+          revision: db.row.revision,
+          synced: db.row.comment_threads[original.id].synced,
+          ...mutation,
+        },
+        () => {
+          calls++;
+        },
+      ),
+    );
+  }
+  assert.equal(calls, 0);
+  await probe(db, () => ({ data: [{ from: { id: page.id } }] }));
+  const snapshot = structuredClone(db.row.comment_threads);
+  await assert.rejects(
+    probe(db, () => {
+      throw new PageError("provider detail", 403, true);
+    }),
+    /Could not verify this reply/,
+  );
+  await assert.rejects(
+    probe(db, () => ({ data: Array(51).fill({}) })),
+    { status: 502 },
+  );
+  assert.deepEqual(db.row.comment_threads, snapshot);
+});

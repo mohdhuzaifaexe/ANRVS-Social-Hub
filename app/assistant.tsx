@@ -82,6 +82,18 @@ export function ReplyHelp({
       <small>
         Likely tone · {result.tone} &nbsp; / &nbsp; {result.intent}
       </small>
+      {result.multiple && (
+        <small>
+          Several questions may need a reply. Check each point before
+          submitting.
+        </small>
+      )}
+      {result.evidence && (
+        <div className="advice">
+          Check the original source. A comment alone cannot establish whether a
+          claim is true or false.
+        </div>
+      )}
       {result.sensitive && (
         <div className="advice">
           Remove private details from the original comment before saving. This
