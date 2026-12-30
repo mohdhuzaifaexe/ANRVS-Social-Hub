@@ -54,6 +54,7 @@ import {
   Search,
 } from "lucide-react";
 import {
+  canReopenFacebookPost,
   canReopenFacebookReply,
   facebookCommentLink,
   promptFor,
@@ -324,6 +325,7 @@ export default function Home() {
             ? "Two drafts created"
             : "Platform draft created",
         edit: "Changes saved",
+        reopenPost: "Back in Draft. Edit and submit for a new review.",
         reopenReply: "Back in Draft. Edit and submit for a new review.",
         submit: "Sent for review",
         approve: "Approved",
@@ -344,7 +346,7 @@ export default function Home() {
     } catch (e) {
       const message = e instanceof Error ? e.message : "Please retry.";
       if (data?.action === "facebookComments" || data?.action === "facebookCheckReply") return message;
-      setError(data?.action === "facebookSendReply"
+      setError(data?.action === "facebookSendReply" || data?.action === "facebookPublishPost"
         ? message + " Refresh the item and check Facebook before any further action."
         : message);
     } finally {
@@ -1055,7 +1057,7 @@ export default function Home() {
           </section>
         )}
         <p className="foot">
-          <Link2 /> Manual posts · No automatic sync · All times in IST.
+          <Link2 /> No automatic publishing or sync · All times in IST.
         </p>
       </main>
       {planner && (
@@ -1428,26 +1430,27 @@ export default function Home() {
                     ))}
                   {item.state === "Approved" && write && (
                     <>
-                      {canReopenFacebookReply(item, me) && (
+                      {(canReopenFacebookReply(item, me) || canReopenFacebookPost(item, me)) && (
                         <button
                           disabled={busy}
                           onClick={() => {
                             if (confirm(
-                              "Return this reply to Draft? This withdraws approval. Another reviewer must approve it again before publishing.",
+                              `Return this ${item.kind.toLowerCase()} to Draft? This withdraws approval. Another reviewer must approve it again before publishing.`,
                             ))
-                              void change("reopenReply");
+                              void change(item.kind === "Post" ? "reopenPost" : "reopenReply");
                           }}
                         >
                           <PenLine /> Reopen for editing
                         </button>
                       )}
-                      {item.facebook_comment && (
+                      {(item.facebook_comment || (item.kind === "Post" && item.platform === "Facebook")) && (
                         <FacebookDelivery
-                          key={item.id + ":" + item.revision}
+                          key={[item.id, item.revision, desk.facebook.revision].join(":")}
                           desk={desk}
                           item={item}
                           busy={busy}
-                          send={() => change("facebookSendReply", {
+                          send={() => change(item.kind === "Post" ? "facebookPublishPost" : "facebookSendReply", {
+                            ...(item.kind === "Post" ? { images: item.images ?? [] } : {}),
                             pageId: desk.facebook.page_id,
                             pageRevision: desk.facebook.revision,
                             confirmed: true,
@@ -1471,7 +1474,7 @@ export default function Home() {
                         >
                           <label>
                             {item.facebook_delivery === "Unconfirmed"
-                              ? "If already published, record the actual reply link"
+                              ? `If already published, record the actual ${item.kind.toLowerCase()} link`
                               : "After publishing manually, paste the public link"}
                             <input
                               type="url"
@@ -1486,7 +1489,7 @@ export default function Home() {
                     </>
                   )}
                   {item.facebook_delivery === "Sent" && (
-                    <small>Facebook confirmed this reply · ID {item.facebook_reply_id}</small>
+                    <small>Facebook confirmed this {item.kind.toLowerCase()} · ID {item.facebook_post_id ?? item.facebook_reply_id}</small>
                   )}
                   {item.permalink && (
                     <a

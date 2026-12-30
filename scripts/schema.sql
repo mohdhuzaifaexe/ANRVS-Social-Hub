@@ -155,3 +155,7 @@ ALTER TABLE items
  ADD COLUMN IF NOT EXISTS facebook_delivery text
    CHECK (facebook_delivery IN ('Unconfirmed','Rejected','Sent')),
  ADD COLUMN IF NOT EXISTS facebook_reply_id text;
+
+-- ANRVS-015. Existing connections retain read and reply access.
+ALTER TABLE facebook_connection ADD COLUMN IF NOT EXISTS post_grant boolean;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS facebook_post_id text;

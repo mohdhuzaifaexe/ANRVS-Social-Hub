@@ -139,6 +139,13 @@ export function Accounts({
                 <dd>{when(fb.checked)}</dd>
               </div>
             </dl>
+            <small>
+              Post permission at connection · {fb.post_grant === true ? "Granted" :
+                fb.post_grant === false ? "Not granted" : "Not checked"}
+            </small>
+            {admin && fb.post_grant !== true && (
+              <small>For direct posts, reconnect this Page with pages_manage_posts.</small>
+            )}
             {fb.status === "Reconnect" && (
               <p>
                 Access needs attention. Reconnect this Page with a fresh user
@@ -399,7 +406,7 @@ export function Accounts({
           <ShieldCheck />
           <span>
             Admins can sync posts and selected comment threads for the team.
-            Local admins can send individually approved Facebook replies. Posts stay manual.
+            Local admins can publish approved Facebook posts and replies after confirmation.
           </span>
         </div>
       </section>
@@ -458,6 +465,7 @@ export function Accounts({
               <code>pages_read_engagement</code>. For the comments inbox, also
               request <code>pages_read_user_content</code>. For direct replies only,
               add <code>pages_manage_engagement</code> with Page moderation access.
+              To publish posts, add <code>pages_manage_posts</code> with Page content creation access.
               Grant access to the Samiti Page.
             </li>
             <li>

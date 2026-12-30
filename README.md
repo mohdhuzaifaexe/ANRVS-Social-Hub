@@ -79,7 +79,7 @@ This recovery option must be prepared before losing your password. There is no e
 2. In a private browser window on the same laptop, open the same local address. Click **Use an invitation code**, paste it and choose a unique username and a password of at least 12 characters.
 3. In the admin window click **Use idea** or **Draft reply**. For a reply, remove private details before pasting a comment and choose **Use suggested reply** if useful. Check the text, save and submit it.
 4. Refresh the other window, open **Review queue** and click the item. Approve or request changes with feedback. Authors revise returned items and resubmit. An official update requires an HTTPS source and reviewer confirmation. The app does not authenticate a source or determine whether an announcement is true.
-5. Refresh the first window. Copy approved text, publish manually only when authorized, and enter the resulting public link to record it. Only the platform domain is checked. Shared means a recorded link or a confirmed direct Facebook reply. See ANRVS-014 for the optional Facebook workflow.
+5. Refresh the first window. Copy approved text, publish manually only when authorized, and enter the resulting public link to record it. Only the platform domain is checked. Shared means a recorded link or a confirmed Facebook reply or post. See ANRVS-014 and ANRVS-015 for the optional direct workflows.
 
 Admin can invite, draft and review. Reviewer can draft and review. Creator can draft and submit. Viewer can read. An author cannot approve their own work. All members can see the same workspace including pasted comments. Sessions last 12 hours. Refresh to see teammates' changes. The current build runs on the local computer only. A remote team will need a secured deployment.
 
@@ -166,7 +166,7 @@ Apply to ANRVS-008 and restart with `.\START.cmd`. For a separately configured d
 1. Save a post and open **Post details → Create versions**. The author can use any of their posts while they have write access. Reviewers and admins can also adapt another writer's Approved or Shared post. Viewers can browse versions. Replies have no versions.
 2. Select one or both missing platforms. Each caption starts with the saved wording unless the Assistant recognizes an unchanged template and adapts it for that platform. Edit the captions separately, then create the drafts together. The station, title, category, source link and image order come from the selected post. The source field stays separate from the caption.
 3. Use **Platform versions** to move between drafts and check the state of each. Once linked, the station and platform stay fixed on every version. Start a separate post for a different station. Each set allows one post per platform. If another teammate creates the same version, refresh to see it. A conflict cancels the entire batch.
-4. The person creating each new version becomes its author. Edits to captions and attachments apply only to the selected version. Review, approval, feedback, schedule, campaign, assignment and shared links are independent. Submit each new draft for review and plan it separately. Publishing is manual.
+4. The person creating each new version becomes its author. Edits to captions and attachments apply only to the selected version. Review, approval, feedback, schedule, campaign, assignment and shared links are independent. Submit each new draft for review and plan it separately. Instagram and X publishing remain manual. For Facebook see ANRVS-015.
 
 Instagram drafts without images display a reminder. The X estimate uses a standard 280 character budget, NFC text, Unicode weights, common emoji clusters and 23 characters per HTTP(S) link. It is advisory. URL boundaries, bare domains and some emoji can differ from [X's count](https://docs.x.com/fundamentals/counting-characters). Confirm the final text on X before posting.
 
@@ -177,12 +177,12 @@ Apply on ANRVS-009 and restart the app. No new packages, database changes or API
 1. Open **Assistant**. All stations shows one suggestion per station. Select a station for the rest. Suggestions favor open records with a source and reduce the priority of stations with recent posts or plans today. The seven-day window includes today in IST and uses the latest edit time across platforms. General questions rotate by day.
 2. Review the record and its source. Only the latest revision of each open issue, demand or project is used. The record title is an internal title. Keywords select a question, with a general question for unfamiliar topics. The public caption excludes notes, document references, status and raw record titles. A source URL goes in the separate source field.
 3. Choose Facebook, Instagram or X, toggle hashtags and click **Use caption**. Edit the draft before saving. When switching platform or creating linked versions, a recognized unedited template can be adapted. Custom wording is preserved. Viewers can browse suggestions.
-4. Similarity hints compare saved post text for the same platform and station, ignoring hashtags, links and punctuation. Matching words can miss paraphrases or flag unrelated posts. Source reminders use keywords. Check approval, service dates and other claims yourself. Normal review and manual publishing still apply.
+4. Similarity hints compare saved post text for the same platform and station, ignoring hashtags, links and punctuation. Matching words can miss paraphrases or flag unrelated posts. Source reminders use keywords. Check approval, service dates and other claims yourself. Normal review and a separate publishing step still apply.
 5. Select **Draft reply** or **Replies → New reply**. Remove personal information before pasting a comment. Check the suggested tone, intent and Hindi wording, then select **Use suggested reply**. The warning for possible contact details or PNR does not remove them. The original comment is saved with the draft. Review before sharing, especially for mixed language or sarcasm.
 
 ## ANRVS-011 • Social accounts and Facebook Page verification
 
-This local development pilot connects one managed Facebook Page. The admin uses a temporary user token from Meta's Graph API Explorer. This is a manual developer connection. A hosted service would need its own sign-in flow and applicable Meta approvals. ANRVS-012 adds optional manual feed sync. ANRVS-013 adds optional per-post comment sync. ANRVS-014 adds optional admin-confirmed Facebook replies. Automatic posting, direct messages and background polling remain disabled. Instagram and X remain manual.
+This local development pilot connects one managed Facebook Page. The admin uses a temporary user token from Meta's Graph API Explorer. This is a manual developer connection. A hosted service would need its own sign-in flow and applicable Meta approvals. ANRVS-012 adds optional manual feed sync. ANRVS-013 adds optional per-post comment sync. ANRVS-014 adds optional admin-confirmed Facebook replies. ANRVS-015 extends this to posts. Automatic posting, direct messages and background polling remain disabled. Instagram and X remain manual.
 
 ### Local setup
 
@@ -277,3 +277,27 @@ Tests use synthetic responses. For a read-only smoke test use the batch check, o
 The original writer can select **Reopen for editing** on an approved linked Facebook reply before sending. Confirm to withdraw the approval, then select **Edit**. The same item keeps the original comment, text and history. A fresh approval by a different reviewer or admin is required after submission. A stale open tab cannot send an earlier revision. Confirmed and uncertain sends are locked. Reopening never sends or deletes a Facebook comment.
 
 Hindi and Hinglish requests for train stops can suggest asking for train names or numbers. Check the station and the interpretation of any request for a second line. Use **Use suggested reply** or enter your own text. Existing drafts remain unchanged until you save edits.
+
+## ANRVS-015 • Publish an approved Facebook post
+
+Apply after ANRVS-014A. Stop the local app and restart with `START.cmd` after applying the patch. For a separately configured database run `npm run setup` first. The migration adds two nullable fields and preserves the existing Page connection. No new dependencies are required.
+
+### Preview safely
+
+1. In **Posts**, open an **Approved** Facebook post as a local admin at http://127.0.0.1:3000. Approval still requires a different reviewer or admin. The original writer can **Reopen for editing** before sending and submit the revision for another review.
+2. Choose **Preview Facebook post**. Verify the Page name and ID, caption, attached photos in order and any planned time. **Cancel** closes the preview without contacting Facebook. The preview works with an existing verified connection even before granting post access.
+3. If the source link needs to appear publicly, include it in the caption before approval. Check the content and images for personal details. The contact filter can miss sensitive data or flag legitimate numbers. Titles, source fields, library filenames, notes and alt text stay local. Supply alt text on Facebook separately if needed.
+
+### Enable publishing only when needed
+
+1. Use a Page manager with the CREATE_CONTENT task. In the app's Pages use case, add **pages_manage_posts**. Generate a fresh temporary user token for the same app and Page with **pages_show_list**, **pages_read_engagement** and **pages_manage_posts**. Keep the existing permissions you use for comments, replies and business access. See Meta's [Page Feed](https://developers.facebook.com/docs/graph-api/reference/page/feed/) and [Page Photos](https://developers.facebook.com/docs/graph-api/reference/page/photos/) references.
+2. In **Social accounts**, choose **Reconnect by Page ID** and confirm the same Page. The Hub reads the user permission list at connection time and saves only the post permission result alongside the existing Page connection. **Granted** is a snapshot. Meta still checks the Page and app access when publishing. A missing or unreadable grant leaves direct posts disabled. Keep tokens private.
+3. Check Facebook and coordinate with teammates to avoid duplicates. Check the box only when ready. **Publish now on Facebook** sends a real public post immediately, even if the calendar shows a later time. No scheduled or background sends are enabled. Other platform versions remain independent.
+4. The server verifies the Page identity, approved revision and ordered attachments. It uploads up to four photos as unpublished files before one feed request. WebP is converted to PNG for delivery. Each resulting file must fit within 10 MB. If a photo fails, no partial feed post is requested. Staged images may remain temporarily with Meta.
+5. A successful response marks the post **Shared**, saves the ID and a Facebook link, and records the action in **Activity**. Open the link to verify it. Refresh **Facebook feed** using **Sync now** separately.
+
+### If delivery fails
+
+- A clear rejection keeps approval. Correct the issue, refresh, and confirm again. There is no automatic retry.
+- **Unconfirmed** means the Hub cannot establish whether Facebook published the post. Direct resend and reopening stay blocked after restart. Check the Page before taking any action. If published, record its actual public link. If unsure, wait and verify before sharing manually.
+- The Hub also blocks direct publication of an identical caption with the same ordered media IDs as another shared or unconfirmed Facebook post in this workspace. It cannot detect every post sent outside the Hub. Tests simulate Facebook and do not publish live content.

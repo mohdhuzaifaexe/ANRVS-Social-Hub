@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   facebookAction,
   sendFacebookReply,
+  publishFacebookPost,
   postPageReply,
   facebookStatus,
   PageError,
@@ -53,6 +54,7 @@ function store() {
             page_id: values[0],
             name: values[1],
             secret: values[2],
+            post_grant: values[3],
             status: "Verified",
           });
         else if (sql.includes("SET feed=$1"))
@@ -184,6 +186,11 @@ test("Page selection, encryption, expiry, stale changes and disconnect", async (
 const preview = { ...input, action: "facebookFindById" };
 const confirm = { ...input, action: "facebookConnectById" };
 function directGraph(path, fields, bearer) {
+  if (path === "me/permissions") {
+    assert.equal(bearer, token);
+    assert.equal(fields, "permission,status");
+    return {data:[{permission:"pages_manage_posts",status:"granted"}]};
+  }
   if (path === "me") {
     assert.equal(fields, "id,name");
     assert.equal(bearer, access);
@@ -208,7 +215,8 @@ test("direct Page lookup skips the list, verifies twice and stores only the conf
   assert.equal(db.row.secret, null);
   assert.deepEqual(db.events, []);
   const saved = await facebookAction(db, admin, confirm, read);
-  assert.deepEqual(calls, [page.id, "me", page.id, "me"]);
+  assert.deepEqual(calls, [page.id, "me", page.id, "me", "me/permissions"]);
+  assert.equal(db.row.post_grant, true);
   assert.equal(db.row.page_id, page.id);
   assert.ok(Buffer.isBuffer(db.row.secret));
   assert.equal(db.row.secret.includes(access), false);
@@ -1056,4 +1064,300 @@ test("ambiguous sends stay blocked and explicit rejections need a fresh confirma
       assert.equal(q.writes.length, 1);
     }
   }
+});
+
+test("publishing grants are checked at confirmation and never assumed on a failed lookup", async () => {
+  for (const status of ["declined", "granted", "unavailable"]) {
+    const db = await connected();
+    await facebookAction(
+      db,
+      admin,
+      { ...confirm, revision: 2 },
+      (path, ...args) => {
+        if (path !== "me/permissions") return directGraph(path, ...args);
+        if (status === "unavailable") throw new Error("private");
+        return { data: [{ permission: "pages_manage_posts", status }] };
+      },
+    );
+    assert.equal(
+      db.row.post_grant,
+      status === "unavailable" ? null : status === "granted",
+    );
+    assert.equal(db.row.status, "Verified");
+  }
+});
+
+async function postFixture(images = []) {
+  const db = await connected();
+  const item = {
+    id: 81,
+    kind: "Post",
+    platform: "Facebook",
+    body: "टांडा की मांग 🚆",
+    state: "Approved",
+    revision: 5,
+    source: "private",
+    title: "internal title",
+  };
+  const files = images.map((id) => {
+    const image = Buffer.from("test-photo-" + id);
+    return {
+      id,
+      format: "jpeg",
+      image_hash: createHash("sha256").update(image).digest("hex"),
+      image,
+      bytes: image.length,
+    };
+  });
+  const request = {
+    action: "facebookPublishPost",
+    pageId: page.id,
+    pageRevision: db.row.revision,
+    confirmed: true,
+    id: item.id,
+    revision: item.revision,
+    images,
+  };
+  const calls = [];
+  const sqlLog = [];
+  const state = { db, item, request, files, calls, sqlLog, duplicate: false };
+  const client = {
+    async query(sql, values = []) {
+      sqlLog.push(sql);
+      if (sql.includes("FROM facebook_connection"))
+        return { rows: [{ ...db.row }] };
+      if (sql.startsWith("SELECT * FROM items")) return { rows: [{ ...item }] };
+      if (sql.startsWith("SELECT m.id")) return { rows: files };
+      if (sql.startsWith("SELECT 1 FROM items"))
+        return { rowCount: Number(state.duplicate) };
+      if (sql.includes("FROM media WHERE id="))
+        return { rows: files.filter((f) => f.id === values[0]) };
+      if (sql.startsWith("UPDATE items")) {
+        item.revision++;
+        if (sql.includes("'Sent'"))
+          Object.assign(item, {
+            state: "Shared",
+            facebook_delivery: "Sent",
+            facebook_post_id: values[1],
+            permalink: values[2],
+          });
+        else
+          item.facebook_delivery = sql.includes("'Rejected'")
+            ? "Rejected"
+            : "Unconfirmed";
+        return;
+      }
+      if (sql.startsWith("INSERT INTO events")) {
+        db.events.push(values[2]);
+        return;
+      }
+      if (!["COMMIT", "BEGIN"].includes(sql)) assert.fail(sql);
+    },
+  };
+  state.run = ({
+    patch = {},
+    actor = admin,
+    reauth = async () => admin,
+    read = directGraph,
+    reply,
+  } = {}) =>
+    publishFacebookPost(
+      client,
+      actor,
+      { ...request, ...patch },
+      reauth,
+      read,
+      async (url, options) => {
+        calls.push({ url, ...options, committed: sqlLog.includes("COMMIT") });
+        if (reply) return reply(url, options, calls.length);
+        return Response.json({
+          id: url.endsWith("/photos")
+            ? String(200 + calls.length)
+            : page.id + "_123",
+        });
+      },
+    );
+  return state;
+}
+
+test("text, one and four photos use only approved data in order with one guarded public write", async () => {
+  for (const images of [[], [32], [7, 4, 8, 1]]) {
+    const f = await postFixture(images);
+    const result = await f.run();
+    assert.equal(f.item.state, "Shared");
+    assert.equal(f.item.facebook_post_id, page.id + "_123");
+    assert.equal(
+      f.item.permalink,
+      "https://www.facebook.com/" + page.id + "/posts/123",
+    );
+    assert.equal(f.calls.length, images.length + 1);
+    const feed = f.calls.at(-1);
+    assert.equal(feed.committed, true);
+    assert.equal(
+      feed.url,
+      "https://graph.facebook.com/v27.0/" + page.id + "/feed",
+    );
+    assert.equal(feed.body.get("message"), f.item.body);
+    for (const call of f.calls) {
+      assert.equal(call.headers.Authorization, "Bearer " + access);
+      assert.equal(call.method, "POST");
+      assert.equal(call.redirect, "error");
+      assert.equal(call.cache, "no-store");
+      assert.doesNotMatch(call.url, /token|proof/);
+    }
+    for (const [i, file] of f.files.entries()) {
+      const call = f.calls[i];
+      assert.equal(
+        call.url,
+        "https://graph.facebook.com/v27.0/" + page.id + "/photos",
+      );
+      assert.equal(call.body.get("published"), "false");
+      assert.equal(call.body.get("source").name, "photo.jpeg");
+      assert.equal(await call.body.get("source").text(), file.image.toString());
+      assert.equal(call.body.has("message"), false);
+      assert.equal(call.body.has("url"), false);
+      assert.deepEqual(JSON.parse(feed.body.get("attached_media[" + i + "]")), {
+        media_fbid: String(201 + i),
+      });
+    }
+    assert.doesNotMatch(feed.body.toString(), /title|source|token|private/);
+    assert.doesNotMatch(
+      JSON.stringify([result, f.db.events]),
+      /token|private|test-photo/,
+    );
+    await assert.rejects(
+      f.run({ patch: { revision: f.item.revision } }),
+      /unsent/,
+    );
+    assert.equal(f.calls.length, images.length + 1);
+  }
+});
+
+test("post checks block invalid roles, unapproved versions, missing grants, forged attachments and duplicate content before Meta", async () => {
+  for (const [item, patch, actor, grant, dup] of [
+    [{ state: "Draft" }],
+    [{ state: "Shared" }],
+    [{ kind: "Reply" }],
+    [{ platform: "X" }],
+    [{ body: "PNR 1234567890" }],
+    [{ facebook_post_id: "9" }],
+    [{ facebook_delivery: "Unconfirmed" }],
+    [{ permalink: "https://facebook.com" }],
+    [{}, { revision: 4 }],
+    [{}, { pageId: "8" }],
+    [{}, { pageRevision: 6 }],
+    [{}, { confirmed: false }],
+    [{}, { body: "replacement" }],
+    [{}, { images: [4, 3] }],
+    [{}, { images: [3, 4, 5, 6, 7] }],
+    [{}, {}, { ...admin, role: "Reviewer" }],
+    [{}, {}, admin, false],
+    [{}, {}, admin, null],
+    [{}, {}, admin, true, true],
+  ]) {
+    const f = await postFixture([3, 4]);
+    Object.assign(f.item, item);
+    if (grant !== undefined) f.db.row.post_grant = grant;
+    f.duplicate = dup;
+    let reads = 0;
+    await assert.rejects(
+      f.run({
+        patch,
+        actor,
+        read: () => {
+          reads++;
+          return page;
+        },
+      }),
+      PageError,
+    );
+    assert.equal(reads, 0);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("failed, incomplete, repeated or corrupt photos never produce a partial public post", async () => {
+  for (const mode of [
+    "corrupt",
+    "repeat",
+    "missing",
+    "error",
+    "timeout",
+    "unexpected",
+  ]) {
+    const f = await postFixture([2, 3]);
+    if (mode === "corrupt") f.files[1].image_hash = "changed";
+    const attempt = f.run({
+      reply: (_url, _opts, i) => {
+        if (i === 1 || mode === "repeat") return Response.json({ id: "7" });
+        if (mode === "timeout") throw Error("sensitive network error");
+        if (mode === "unexpected")
+          return Response.json({ id: "9", post_id: "12" });
+        if (mode === "missing") return Response.json({});
+        return Response.json({ error: { code: 200 } }, { status: 403 });
+      },
+    });
+    if (mode === "unexpected") {
+      await attempt;
+      assert.equal(f.item.facebook_delivery, "Unconfirmed");
+    } else await assert.rejects(attempt, PageError);
+    assert.ok(f.calls.every((call) => call.url.endsWith("/photos")));
+    assert.equal(f.item.state, "Approved");
+  }
+});
+
+test("post confirmation rechecks the session, Page and immutable caption", async () => {
+  for (const mode of ["actor", "page", "text", "name"]) {
+    const f = await postFixture();
+    await assert.rejects(
+      f.run({
+        read: () => (mode === "name" ? { ...page, name: "other" } : page),
+        reauth: async () => {
+          if (mode === "actor") return { ...admin, id: 12 };
+          if (mode === "page") f.db.row.revision++;
+          if (mode === "text") f.item.body = "changed";
+          return admin;
+        },
+      }),
+      PageError,
+    );
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("missing receipts, lost responses, foreign IDs and transient rejections block retries", async () => {
+  for (const reply of [
+    () => Response.json({}),
+    () => {
+      throw Error("timeout");
+    },
+    () => Response.json({ id: "99_123" }),
+    () =>
+      Response.json(
+        { error: { code: 200, is_transient: true } },
+        { status: 400 },
+      ),
+    () => Response.json({ error: { code: 100 } }, { status: 500 }),
+  ]) {
+    const f = await postFixture();
+    await f.run({ reply });
+    assert.equal(f.item.facebook_delivery, "Unconfirmed");
+    await assert.rejects(
+      f.run({ patch: { revision: f.item.revision } }),
+      /unsent/,
+    );
+    assert.equal(f.calls.length, 1);
+  }
+});
+
+test("an explicit permission rejection permits only a fresh, confirmed post attempt", async () => {
+  const f = await postFixture();
+  await f.run({
+    reply: () => Response.json({ error: { code: 200 } }, { status: 403 }),
+  });
+  assert.equal(f.item.facebook_delivery, "Rejected");
+  await assert.rejects(f.run(), /unsent/);
+  await f.run({ patch: { revision: f.item.revision } });
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.item.facebook_delivery, "Sent");
 });

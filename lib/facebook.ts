@@ -1,6 +1,7 @@
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   createHmac,
   randomBytes,
 } from "node:crypto";
@@ -97,7 +98,13 @@ function readGraph(
 ): Promise<unknown> {
   const feed = /^\d{1,32}\/published_posts$/.test(path);
   const comments = /^\d{1,32}(?:_\d{1,32})?\/comments$/.test(path);
-  if (!feed && !comments && path !== "me" && path !== "me/accounts")
+  if (
+    !feed &&
+    !comments &&
+    path !== "me" &&
+    path !== "me/accounts" &&
+    path !== "me/permissions"
+  )
     postId.parse(path);
   const url = new URL("https://graph.facebook.com/v27.0/" + path);
   url.searchParams.set("fields", fields);
@@ -591,7 +598,7 @@ export async function checkComment(
 
 export async function facebookStatus(c: PoolClient) {
   const { rows } = await c.query(
-    "SELECT page_id,name,status,verified,checked,revision,synced,sync_notice FROM facebook_connection WHERE slot=1",
+    "SELECT page_id,name,status,post_grant,verified,checked,revision,synced,sync_notice FROM facebook_connection WHERE slot=1",
   );
   const status = { ...rows[0], ready: hasKey() };
   // ANRVS-012 also saved this informational message on successful syncs.
@@ -680,9 +687,31 @@ export async function facebookAction(
       access = listed.access;
       name = await verify(id, access, read, deadline);
     }
+    // Keep only the grant signal. Failure cannot disable read-only setup or replies.
+    let postGrant: boolean | null = null;
+    try {
+      const result = await read(
+        "me/permissions",
+        "permission,status",
+        token,
+        deadline,
+      );
+      const grants = z
+        .object({
+          data: z.array(
+            z.object({ permission: z.string(), status: z.string() }),
+          ),
+        })
+        .parse(result);
+      postGrant = grants.data.some(
+        (g) => g.permission === "pages_manage_posts" && g.status === "granted",
+      );
+    } catch {
+      postGrant = null;
+    }
     await c.query(
-      "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,sync_notice=NULL,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
-      [id, name, sealPageToken(id, access)],
+      "UPDATE facebook_connection SET page_id=$1,name=$2,secret=$3,post_grant=$4,sync_notice=NULL,status='Verified',verified=clock_timestamp(),checked=clock_timestamp(),revision=revision+1 WHERE slot=1",
+      [id, name, sealPageToken(id, access), postGrant],
     );
     await event(
       (row.page_id ? "reconnected" : "connected") + " Facebook Page · " + name,
@@ -692,7 +721,7 @@ export async function facebookAction(
   if (!row.page_id) throw new PageError("No Facebook Page connected.", 409);
   if (action === "facebookDisconnect") {
     await c.query(
-      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
+      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,post_grant=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
     );
     await event("disconnected Facebook Page · " + row.name);
     return {
@@ -872,18 +901,16 @@ export async function facebookAction(
   return { message: "Facebook Page identity verified." };
 }
 
-// ANRVS-014. One explicit public write. All other Graph operations stay GET-only.
+// Only explicit delivery actions use this transport. Never follow redirects.
 type Receipt = { id: string } | { rejected: true } | null;
 
-export async function postPageReply(
-  comment: string,
-  text: string,
+async function graphWrite(
+  url: string,
+  body: FormData | URLSearchParams,
   access: string,
-  send: typeof fetch = fetch,
-): Promise<Receipt> {
-  const url =
-    "https://graph.facebook.com/v27.0/" + postId.parse(comment) + "/comments";
-  const body = new URLSearchParams({ message: text });
+  send: typeof fetch,
+  timeout: number,
+) {
   if (process.env.META_APP_SECRET)
     body.set(
       "appsecret_proof",
@@ -897,9 +924,22 @@ export async function postPageReply(
     body,
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(timeout),
   });
   const data = await response.json();
+  return { response, data };
+}
+
+export async function postPageReply(
+  comment: string,
+  text: string,
+  access: string,
+  send: typeof fetch = fetch,
+): Promise<Receipt> {
+  const url =
+    "https://graph.facebook.com/v27.0/" + postId.parse(comment) + "/comments";
+  const body = new URLSearchParams({ message: text });
+  const { response, data } = await graphWrite(url, body, access, send, 12000);
   if (
     response.ok &&
     !data?.error &&
@@ -909,13 +949,7 @@ export async function postPageReply(
   )
     return { id: data.id };
   // Only an explicit validation/permission rejection is eligible for a new attempt.
-  if (
-    [400, 401, 403].includes(response.status) &&
-    data?.id == null &&
-    [10, 100, 102, 190, 200, 283].includes(data?.error?.code) &&
-    !data.error.is_transient
-  )
-    return { rejected: true };
+  if (explicitRejection(response, data)) return { rejected: true };
   return null;
 }
 
@@ -1141,4 +1175,326 @@ export async function sendFacebookReply(
   );
   await log("published a reply on Facebook");
   return { id, message: "Facebook confirmed the public reply. Link saved." };
+}
+
+// ANRVS-015. Treat uncertain writes as potentially successful, even after a crash.
+function explicitRejection(
+  response: Response,
+  data: {
+    id?: unknown;
+    post_id?: unknown;
+    error?: { code?: number; is_transient?: boolean };
+  } | null,
+) {
+  return (
+    [400, 401, 403].includes(response.status) &&
+    data?.id == null &&
+    data?.post_id == null &&
+    [10, 100, 102, 190, 200, 283].includes(data?.error?.code ?? -1) &&
+    !data?.error?.is_transient
+  );
+}
+
+const postRequest = sendRequest.extend({
+  action: z.literal("facebookPublishPost"),
+  images: z.array(z.number().int().positive()).max(4),
+});
+type Photo = {
+  id: number;
+  format: string;
+  image_hash: string;
+  image: Buffer;
+  bytes: number;
+};
+
+// No library URLs, private filenames, metadata or caller-provided bytes go to Meta.
+async function stagePhoto(
+  photo: Photo,
+  pageId: string,
+  access: string,
+  send: typeof fetch,
+  deadline: number,
+) {
+  if (
+    !Buffer.isBuffer(photo.image) ||
+    !photo.bytes ||
+    photo.image.length !== photo.bytes ||
+    photo.bytes > 10 * 1024 * 1024 ||
+    createHash("sha256").update(photo.image).digest("hex") !==
+      photo.image_hash ||
+    !["jpeg", "png", "webp"].includes(photo.format)
+  )
+    throw new PageError("Check the saved image before publishing.", 409);
+  let bytes = photo.image,
+    format = photo.format;
+  if (format === "webp") {
+    const sharp = (await import("sharp")).default;
+    bytes = await sharp(bytes, { limitInputPixels: 32000000 }).png().toBuffer();
+    format = "png";
+  }
+  if (bytes.length > 10000000)
+    throw new PageError(
+      "Photo exceeds 10 MB after conversion. Use a smaller image.",
+      409,
+    );
+  const body = new FormData();
+  body.set("published", "false");
+  body.set(
+    "source",
+    new Blob([new Uint8Array(bytes)], { type: "image/" + format }),
+    "photo." + format,
+  );
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw transient();
+  const { response, data } = await graphWrite(
+    "https://graph.facebook.com/v27.0/" + pageId + "/photos",
+    body,
+    access,
+    send,
+    Math.min(20000, remaining),
+  );
+  if (data?.post_id != null) return null;
+  if (
+    !response.ok ||
+    data?.error ||
+    !idSchema.safeParse(data?.id).success ||
+    data.id === pageId ||
+    data.id.includes(access)
+  )
+    throw new PageError(
+      "Photo upload failed. Check the images and pages_manage_posts. No feed post was sent.",
+      409,
+    );
+  return data.id as string;
+}
+
+export async function publishFacebookPost(
+  c: PoolClient,
+  me: Member,
+  input: unknown,
+  reauthorize: () => Promise<Member>,
+  read: ReadGraph = readGraph,
+  send: typeof fetch = fetch,
+) {
+  if (me.role !== "Admin")
+    throw new PageError("Only local admins can publish Facebook posts.", 403);
+  const parsed = postRequest.safeParse(input);
+  if (!parsed.success)
+    throw new PageError("Confirm one approved post, its photos and Page.");
+  const { id, revision, pageId, pageRevision, images } = parsed.data;
+  const log = async (action: string) => {
+    await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
+      me.id,
+      id,
+      action,
+    ]);
+  };
+  // Serialize all direct publications for this single-Page workspace.
+  const lock = async (reserved: boolean) => {
+    const fb = (
+      await c.query(
+        "SELECT page_id,name,secret,status,revision,post_grant FROM facebook_connection WHERE slot=1 FOR UPDATE",
+      )
+    ).rows[0];
+    if (
+      fb?.page_id !== pageId ||
+      fb.status !== "Verified" ||
+      fb.revision !== pageRevision ||
+      fb.post_grant !== true
+    )
+      throw new PageError(
+        "Refresh or reconnect the same Page with pages_manage_posts.",
+        409,
+      );
+    const item = (
+      await c.query("SELECT * FROM items WHERE id=$1 FOR UPDATE", [id])
+    ).rows[0];
+    if (
+      !item ||
+      item.revision !== revision + Number(reserved) ||
+      item.kind !== "Post" ||
+      item.platform !== "Facebook" ||
+      item.state !== "Approved" ||
+      item.facebook_comment ||
+      item.facebook_reply_id ||
+      item.facebook_post_id ||
+      item.permalink ||
+      (reserved
+        ? item.facebook_delivery !== "Unconfirmed"
+        : item.facebook_delivery != null &&
+          item.facebook_delivery !== "Rejected")
+    )
+      throw new PageError(
+        "Refresh the post. Only an unsent, approved Facebook post can be published.",
+        409,
+      );
+    if (
+      !item.body?.trim() ||
+      containsContact(item.body) ||
+      (item.category === "Official update" && !item.source)
+    )
+      throw new PageError(
+        "Check the approved caption for contact details or a missing official source.",
+        409,
+      );
+    const media = (
+      await c.query(
+        "SELECT m.id,m.image_hash FROM item_media a JOIN media m ON m.id=a.media_id WHERE a.item=$1 ORDER BY a.position FOR SHARE OF a,m",
+        [id],
+      )
+    ).rows;
+    if (
+      media.length !== images.length ||
+      media.some((m, i) => m.id !== images[i])
+    )
+      throw new PageError(
+        "Attachments changed. Refresh and preview again.",
+        409,
+      );
+    const duplicate = await c.query(
+      `SELECT 1 FROM items i WHERE i.id<>$1 AND i.kind='Post' AND i.platform='Facebook'
+       AND (i.state='Shared' OR i.facebook_delivery='Unconfirmed') AND i.body=$2
+       AND ARRAY(SELECT media_id FROM item_media WHERE item=i.id ORDER BY position)=$3::int[] LIMIT 1`,
+      [id, item.body, images],
+    );
+    if (duplicate.rowCount)
+      throw new PageError(
+        "An identical Facebook post is shared or unconfirmed. Check the Page before sharing.",
+        409,
+      );
+    return {
+      body: item.body as string,
+      name: fb.name as string,
+      hashes: media.map((m) => m.image_hash),
+      access: unseal(pageId, fb.secret),
+    };
+  };
+  const first = await lock(false);
+  const { access, body } = first;
+  const name = await verify(pageId, access, read, Date.now() + 12000);
+  if (first.name !== name)
+    throw new PageError(
+      "The Page name changed. Check access and preview again.",
+      409,
+    );
+  const deadline = Date.now() + 60000;
+  const uploaded: string[] = [];
+  let unexpectedPublication = false;
+  for (const image of images) {
+    const photo = (
+      await c.query(
+        "SELECT id,format,image_hash,image,bytes FROM media WHERE id=$1",
+        [image],
+      )
+    ).rows[0];
+    try {
+      const staged = await stagePhoto(photo, pageId, access, send, deadline);
+      if (staged === null) {
+        unexpectedPublication = true;
+        break;
+      }
+      if (uploaded.includes(staged))
+        throw new PageError(
+          "Duplicate photo response. No feed post was sent.",
+          409,
+        );
+      uploaded.push(staged);
+    } catch (e) {
+      if (e instanceof PageError) throw e;
+      throw new PageError(
+        "Could not prepare all photos. No feed post was sent. Check your connection and images.",
+        502,
+      );
+    }
+  }
+  // Staging is unpublished. Commit the guard before the only public feed write.
+  await c.query(
+    "UPDATE items SET facebook_delivery='Unconfirmed',revision=revision+1,updated=clock_timestamp() WHERE id=$1",
+    [id],
+  );
+  await log(
+    "requested a public Facebook post · Page " +
+      pageId +
+      " · photos " +
+      images.length,
+  );
+  await c.query("COMMIT");
+  await c.query("BEGIN");
+  const actor = await reauthorize();
+  if (actor.id !== me.id || actor.role !== "Admin")
+    throw new PageError("Sign in again.", 403);
+  const current = await lock(true);
+  if (
+    current.access !== access ||
+    current.body !== body ||
+    current.name !== name ||
+    current.hashes.some((hash, i) => hash !== first.hashes[i]) ||
+    Date.now() > deadline
+  )
+    throw new PageError(
+      "Confirmation changed or expired. Check Facebook before manual sharing.",
+      409,
+    );
+  const uncertain = async () => {
+    await log("could not confirm Facebook post delivery");
+    return {
+      id,
+      connectionError:
+        "Delivery unconfirmed. Do not post again. Check the Page and record the link if published.",
+    };
+  };
+  if (unexpectedPublication) return uncertain();
+  const payload = new URLSearchParams({ message: body });
+  uploaded.forEach((media_fbid, i) =>
+    payload.set("attached_media[" + i + "]", JSON.stringify({ media_fbid })),
+  );
+  let result;
+  try {
+    result = await graphWrite(
+      "https://graph.facebook.com/v27.0/" + pageId + "/feed",
+      payload,
+      access,
+      send,
+      20000,
+    );
+  } catch {
+    return uncertain();
+  }
+  const { response, data } = result;
+  if (explicitRejection(response, data)) {
+    await c.query(
+      "UPDATE items SET facebook_delivery='Rejected',revision=revision+1,updated=clock_timestamp() WHERE id=$1",
+      [id],
+    );
+    await log("Facebook rejected a post");
+    return {
+      id,
+      connectionError:
+        "Meta rejected the post. Check Page access, pages_manage_posts and the approved content before retrying.",
+    };
+  }
+  const key = postId.safeParse(data?.id);
+  if (
+    !response.ok ||
+    data?.error ||
+    !key.success ||
+    key.data === pageId ||
+    key.data.includes(access) ||
+    (key.data.includes("_") && !key.data.startsWith(pageId + "_"))
+  )
+    return uncertain();
+  const link =
+    "https://www.facebook.com/" +
+    pageId +
+    "/posts/" +
+    key.data.split("_").pop();
+  await c.query(
+    "UPDATE items SET state='Shared',facebook_delivery='Sent',facebook_post_id=$2,permalink=$3,revision=revision+1,updated=clock_timestamp() WHERE id=$1",
+    [id, key.data, link],
+  );
+  await log("published a Facebook post · " + key.data);
+  return {
+    id,
+    message: "Facebook confirmed the post. Open the saved link to review it.",
+  };
 }

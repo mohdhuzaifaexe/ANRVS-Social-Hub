@@ -82,6 +82,7 @@ export type Campaign = {
 };
 export type Item = Draft & {
   facebook_delivery?: "Unconfirmed" | "Rejected" | "Sent" | null;
+  facebook_post_id?: string | null;
   facebook_reply_id?: string | null;
   version_group: number | null;
   due: string | null;
@@ -107,6 +108,16 @@ export function canReopenFacebookReply(item: Item, member: Member) {
     !!item.facebook_comment &&
     !item.permalink &&
     !item.facebook_reply_id &&
+    (item.facebook_delivery == null || item.facebook_delivery === "Rejected")
+  );
+}
+
+export function canReopenFacebookPost(item: Item, member: Member) {
+  return (
+    member.role !== "Viewer" && member.id === item.author &&
+    item.state === "Approved" && item.kind === "Post" &&
+    item.platform === "Facebook" && !item.facebook_comment &&
+    !item.permalink && !item.facebook_post_id && !item.facebook_reply_id &&
     (item.facebook_delivery == null || item.facebook_delivery === "Rejected")
   );
 }
@@ -167,6 +178,7 @@ export type FacebookPost = {
 };
 export type Desk = {
   facebook: {
+    post_grant: boolean | null;
     synced: string | null;
     sync_notice: string | null;
     page_id: string | null;

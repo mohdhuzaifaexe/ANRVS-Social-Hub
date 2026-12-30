@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Pool, type PoolClient } from "pg";
 import {
   facebookAction,
+  publishFacebookPost,
   sendFacebookReply,
   facebookStatus,
   savedComments,
@@ -25,6 +26,7 @@ import {
 } from "../../../lib/password.mjs";
 import {
   canAdapt,
+  canReopenFacebookPost,
   canReopenFacebookReply,
   categories,
   platforms,
@@ -482,6 +484,8 @@ export async function POST(req: NextRequest) {
           "Use the local 127.0.0.1 workspace for Facebook setup.",
           403,
         );
+      if (action === "facebookPublishPost")
+        return json(await publishFacebookPost(c, me, input, () => current(req, c)));
       if (action === "facebookSendReply")
         return json(await sendFacebookReply(c, me, input, () => current(req, c)));
       return json(await facebookAction(c, me, input));
@@ -990,7 +994,10 @@ export async function POST(req: NextRequest) {
     let state = "",
       note = "",
       link = "";
-    if (action === "reopenReply" && canReopenFacebookReply(row, me)) {
+    if (
+      (action === "reopenReply" && canReopenFacebookReply(row, me)) ||
+      (action === "reopenPost" && canReopenFacebookPost(row, me))
+    ) {
       state = "Draft";
     } else if (action === "submit" && row.state === "Draft" && me.id === row.author) {
       if (row.category === "Official update" && !row.source)
@@ -1037,6 +1044,7 @@ export async function POST(req: NextRequest) {
       id,
       (
         {
+          reopenPost: "withdrew approval to revise a Facebook post",
           reopenReply: "withdrew approval to revise a Facebook reply",
           submit: "submitted for review",
           approve: "approved",

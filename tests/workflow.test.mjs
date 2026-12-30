@@ -54,6 +54,7 @@ test(
       assert.equal(state.status, "Disconnected");
       assert.equal(state.secret, undefined);
       assert.equal(state.page_id, null);
+      assert.equal(state.post_grant, null);
       assert.equal(state.synced, null);
       assert.equal(state.feed, undefined);
       assert.equal(state.comment_threads, undefined);
@@ -65,7 +66,7 @@ test(
       assert.equal((await fetch(feedURL, {headers: { cookie: viewer }})).status, 409);
       await call(admin, { action: "facebookSync", pageId: "1", revision: state.revision }, 409);
       for (const member of [viewer, creator, reviewer]) {
-        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookComments", "facebookCheckReply", "facebookCheckBatch", "facebookReadReplies", "facebookSendReply", "facebookDisconnect"])
+        for (const action of ["facebookFind", "facebookFindById", "facebookConnectById", "facebookConnect", "facebookCheck", "facebookSync", "facebookComments", "facebookCheckReply", "facebookCheckBatch", "facebookReadReplies", "facebookSendReply", "facebookPublishPost", "facebookDisconnect"])
           await call(member, { action }, 403);
       }
       await call(admin, { action: "facebookCheck", pageId: "1", revision: state.revision }, 409);
@@ -86,6 +87,27 @@ test(
       await call(creator, { action: "create", draft: { ...linked, platform:"X" } }, 400);
       await call(creator, { action: "create", draft: { ...linked, kind:"Post" } }, 400);
       await call(viewer, { action: "create", draft: linked }, 403);
+    });
+    await t.test("the post author can withdraw approval, with fresh review required", async () => {
+      const { id } = await call(creator, {
+        action: "create",
+        draft: { ...draft, kind: "Post", category: "Demand", title: "Facebook post" },
+      });
+      await call(creator, { action: "submit", id, revision: 1 });
+      await call(reviewer, { action: "approve", id, revision: 2 });
+      const reopen = { action: "reopenPost", id, revision: 3 };
+      await call(admin, reopen, 403);
+      await call(creator, reopen);
+      await call(creator, reopen, 409);
+      const item = (await call(viewer)).items.find(i => i.id === id);
+      assert.equal(item.state, "Draft");
+      assert.equal(item.facebook_post_id, null);
+      await call(creator, { action: "shared", id, revision: 4, link: "https://facebook.com/demo" }, 403);
+      await call(creator, { action: "submit", id, revision: 4 });
+      await call(creator, { action: "approve", id, revision: 5 }, 403);
+      await call(admin, { action: "approve", id, revision: 5 });
+      await call(creator, { action: "shared", id, revision: 6, link: "https://facebook.com/demo" });
+      await call(creator, { ...reopen, revision: 7 }, 403);
     });
     const sample = {
       action: "addStation",
