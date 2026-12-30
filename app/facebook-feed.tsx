@@ -97,9 +97,11 @@ function PublishedPost({
 }
 
 export function FacebookFeed({
+  comments,
   sync,
   ...inbox
 }: InboxProps & {
+  comments: () => void;
   sync: () => Promise<unknown>;
 }) {
   const { desk, canSync, busy } = inbox;
@@ -165,7 +167,7 @@ export function FacebookFeed({
         {posts?.length ? (
           <button
             disabled={busy || running}
-            onClick={() => select(posts[0].id)}
+            onClick={comments}
           >
             <MessageCircle size={17} /> Comments inbox
           </button>

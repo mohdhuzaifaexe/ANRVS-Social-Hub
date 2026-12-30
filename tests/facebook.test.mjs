@@ -1666,3 +1666,30 @@ test("team labels are local, revision guarded and validated, survive a refresh a
   await classify({ stations: [], project: null });
   assert.deepEqual(db.row.analytics.tags[original.id].stations, []);
 });
+
+test("new comment sync preserves assignments and arrival numbers but invalidates edited reply checks", async () => {
+  const db = await commentStore();
+  db.row.inbox_seq = 10;
+  await importThread(db, () => ({ data: [message] }));
+  const first = db.row.comment_threads[original.id].comments[0];
+  assert.equal(first.arrival, 11);
+  Object.assign(first, {
+    assignee: 9,
+    assignmentVersion: 2,
+    replyCheck: { found: true, checked: "old" },
+  });
+  db.row.inbox_seq = 11;
+  await importThread(db, () => ({
+    data: [
+      { ...message, message: "edited" },
+      { ...message, id: "987_99" },
+    ],
+  }));
+  const rows = db.row.comment_threads[original.id].comments;
+  const edited = rows.find((r) => r.id === message.id);
+  assert.equal(edited.arrival, 11);
+  assert.equal(edited.assignee, 9);
+  assert.equal(edited.assignmentVersion, 2);
+  assert.equal(edited.replyCheck, undefined);
+  assert.equal(rows.find((r) => r.id === "987_99").arrival, 12);
+});

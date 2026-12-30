@@ -234,10 +234,12 @@ export function Preview({
   );
 }
 export function Notifications({
+  comments,
   now,
   desk,
   select,
 }: {
+  comments: () => void;
   desk: Desk;
   now: number;
   select: (i: Item) => void;
@@ -252,17 +254,18 @@ export function Notifications({
         ? ["Changes", "Approved"].includes(i.state)
         : i.state === "In review" && ["Admin", "Reviewer"].includes(me.role)),
   );
+  const count = tasks.length + desk.unreadComments;
   return (
     <>
       <button
         className="tool bell"
-        aria-label={"Notifications, " + tasks.length + " tasks"}
+        aria-label={"Notifications, " + count + " updates"}
         title="Notifications"
         onClick={() => dialog.current?.showModal()}
       >
         <Bell />
-        {tasks.length > 0 && (
-          <span>{tasks.length > 99 ? "99+" : tasks.length}</span>
+        {count > 0 && (
+          <span>{count > 99 ? "99+" : count}</span>
         )}
       </button>
       <dialog className="alerts" ref={dialog} aria-label="Notifications">
@@ -276,6 +279,15 @@ export function Notifications({
           </button>
         </div>
         <p>Based on the latest workspace refresh.</p>
+        {desk.unreadComments > 0 && (
+          <button className="line" onClick={() => {dialog.current?.close();comments()}}>
+            <span className="subject">
+              {desk.unreadComments} new Facebook {desk.unreadComments===1?"comment":"comments"}
+              <small>Open the comments inbox</small>
+            </span>
+            <ChevronRight />
+          </button>
+        )}
         {tasks.map((i) => (
           <button
             className="line"
@@ -307,7 +319,7 @@ export function Notifications({
             <ChevronRight />
           </button>
         ))}
-        {!tasks.length && (
+        {!count && (
           <div className="empty">
             <CheckCircle2 />
             <h3>All caught up</h3>

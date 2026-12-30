@@ -160,6 +160,9 @@ export type Entry = {
   document_date: string | null;
 };
 export type FacebookComment = {
+  arrival?: number;
+  assignee?: number | null;
+  assignmentVersion?: number;
   id: string;
   text: string;
   created: string;
@@ -184,6 +187,7 @@ export type FacebookPost = {
   shares: number | null;
 };
 export type Desk = {
+  unreadComments: number;
   schedules: {id:number; item:number; status:string; note:string; actor:string; due:string}[];
   facebook: {
     insights_grant: boolean | null;

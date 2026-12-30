@@ -24,6 +24,7 @@ function when(iso: string | null) {
 }
 
 export function Accounts({
+  comments,
   desk,
   busy,
   find,
@@ -35,6 +36,7 @@ export function Accounts({
   compose: (draft: Draft) => void;
   open: (item: Item) => void;
   busy: boolean;
+  comments: () => void;
   find: (token: string, pageId?: string) => Promise<Page[]>;
   save: (data: Record<string, unknown>) => Promise<string | undefined>;
 }) {
@@ -429,6 +431,7 @@ export function Accounts({
       </section>
       {linked && (
         <FacebookFeed
+          comments={comments}
           desk={desk}
           compose={compose}
           open={open}

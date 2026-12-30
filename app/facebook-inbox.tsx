@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, RefreshCw, PenLine } from "lucide-react";
+import { spam as isSpam } from "../lib/inbox";
 import { analyzeComment } from "../lib/assistant";
 import {
   facebookCommentLink,
@@ -56,7 +57,9 @@ export function FacebookInbox({
   compose,
   open,
   select,
+  origin,
 }: InboxProps & {
+  origin?: string;
   post: FacebookPost;
   posts: FacebookPost[];
   select: (id: string) => void;
@@ -216,6 +219,14 @@ export function FacebookInbox({
     }
   }
 
+  useEffect(() => {
+    if (origin && thread) {
+      const el=document.getElementById("fb-comment-"+origin);
+      el?.focus({preventScroll:true});
+      el?.scrollIntoView({block:"center"});
+    }
+  },[origin,thread?.synced]);
+
   const linked = new Map(
     desk.items
       .filter((i) => i.facebook_comment)
@@ -225,10 +236,7 @@ export function FacebookInbox({
     const key = [fb.page_id, post.id, comment.id].join(":");
     const item = linked.get(key);
     const analysis = analyzeComment(comment.text);
-    const spam =
-      /(?:https?:\/\/\S+\s*){2}|(?:t\.me|wa\.me)\/|free money|guaranteed income|earn daily|पैसे कमाए|रोज़? कमाएं|double your money/iu.test(
-        comment.text,
-      );
+    const spam = isSpam(comment.text);
     const question = analysis.question;
     return {
       comment,
@@ -266,7 +274,7 @@ export function FacebookInbox({
           Comments inbox
         </h2>
         <button disabled={locked} onClick={() => select("")}>
-          <ArrowLeft size={17} /> Back to feed
+          <ArrowLeft size={17} /> {origin ? "All comments" : "Back to feed"}
         </button>
       </div>
       <div className="fb-thread">
@@ -414,7 +422,7 @@ export function FacebookInbox({
           )}
           {visible.map(
             ({ key, comment, item, analysis, spam, replied, pageReply }) => (
-              <article key={key} className="fb-comment">
+              <article key={key} id={"fb-comment-"+key} tabIndex={-1} className="fb-comment">
                 <div className="fb-post-top">
                   <span
                     className={"tag " + (replied || pageReply ? "t4" : "t0")}

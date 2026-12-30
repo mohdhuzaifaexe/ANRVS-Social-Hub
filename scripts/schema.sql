@@ -177,3 +177,8 @@ CREATE TABLE IF NOT EXISTS facebook_schedules (
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_facebook_schedule ON facebook_schedules(item) WHERE status='Scheduled';
 CREATE INDEX IF NOT EXISTS facebook_due ON facebook_schedules(due,id) WHERE status='Scheduled';
 CREATE INDEX IF NOT EXISTS facebook_schedule_history ON facebook_schedules(item,id DESC);
+
+-- ANRVS-020. Monotone import batches and a private read position per teammate.
+-- No additional copy of Facebook messages or authors is retained.
+ALTER TABLE facebook_connection ADD COLUMN IF NOT EXISTS inbox_seq integer NOT NULL DEFAULT 0;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS facebook_seen integer NOT NULL DEFAULT 0;

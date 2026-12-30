@@ -1,0 +1,660 @@
+"use client";
+
+import { useEffect, useState, useRef, useMemo } from "react";
+import {
+  RefreshCw,
+  ExternalLink,
+  PenLine,
+  MessagesSquare,
+  Timer,
+  CheckCircle2,
+  Inbox,
+} from "lucide-react";
+import { FacebookInbox } from "./facebook-inbox";
+import { analyzeComment } from "../lib/assistant";
+import { attribution } from "../lib/analytics";
+import {
+  facebookCommentLink,
+  type Desk,
+  type Draft,
+  type Item,
+} from "../lib/desk";
+import {
+  inboxRows,
+  responseStats,
+  filters,
+  duration,
+  matches,
+  spam,
+  type Snapshot,
+  type InboxRow,
+} from "../lib/inbox";
+
+const format = new Intl.DateTimeFormat("en-IN", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Asia/Kolkata",
+});
+const stamp = (date: string) => format.format(new Date(date)) + " IST";
+const clean = (s: string) => s.trim().normalize().toLowerCase();
+type Props = {
+  desk: Desk;
+  busy: boolean;
+  open: (i: Item) => void;
+  compose: (d: Draft) => void;
+  reload: () => Promise<unknown>;
+  accounts: () => void;
+  save: (data: Record<string, unknown>) => Promise<string | undefined>;
+};
+
+export function Comments({
+  desk,
+  busy,
+  open,
+  compose,
+  reload,
+  accounts,
+  save,
+}: Props) {
+  const fb = desk.facebook;
+  const local =
+    window.location.hostname === "127.0.0.1" &&
+    window.location.protocol === "http:";
+  const canSync = local && desk.me.role === "Admin";
+  const manager = canSync || (local && desk.me.role === "Reviewer");
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [loadError, fail] = useState(false);
+  const [error, setError] = useState("");
+  const [status, message] = useState("");
+  const [filter, choose] = useState("All");
+  const [query, search] = useState("");
+  const [station, locate] = useState("*");
+  const [owner, assignFilter] = useState("*");
+  const [post, pick] = useState("*");
+  const [focus, thread] = useState<{ id: string; key: string }>();
+  const [limit, more] = useState(15);
+  const [working, work] = useState("");
+  const [retry, refresh] = useState(0);
+  const [scope, range] = useState(25);
+  const task = useRef<AbortController | null>(null);
+  const stop = useRef(false);
+  useEffect(
+    () => () => {
+      task.current?.abort();
+    },
+    [],
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    if (fb.page_id && fb.synced) {
+      fail(false);
+      fetch("/api/hub?facebookInbox=" + fb.revision, {
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then((res) => {
+          if (!res.ok) throw Error();
+          return res.json();
+        })
+        .then((data) => {
+          if (!controller.signal.aborted) setSnapshot(data);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) fail(true);
+        });
+    }
+    return () => controller.abort();
+  }, [fb, retry]);
+  useEffect(() => more(15), [filter, query, station, owner, post]);
+  const rows = useMemo(
+    () =>
+      snapshot ? inboxRows(desk, snapshot, attribution, analyzeComment) : [],
+    [desk, snapshot],
+  );
+  const members = desk.members.filter((m) => m.active && m.role !== "Viewer");
+  const names = new Map(desk.directory.map((s) => [s.station, s.name]));
+  const posts = snapshot?.posts ?? [];
+  const selected = posts.find((p) => p.id === focus?.id);
+  const targets =
+    post === "*" ? posts.slice(0, scope) : posts.filter((p) => p.id === post);
+  const locked = busy || !!working;
+  const needle = clean(query);
+  const scoped = rows.filter(
+    (r) =>
+      (post === "*" || r.post.id === post) &&
+      (station === "*" ||
+        (station === "" ? !r.keys.length : r.keys.includes(station))) &&
+      (owner === "*" ||
+        (owner === ""
+          ? !r.owner
+          : owner === "mine"
+            ? r.owner === desk.me.id
+            : String(r.owner) === owner)) &&
+      (!needle || clean(r.comment.text + " " + r.post.text).includes(needle)),
+  );
+  const stats = responseStats(scoped);
+  const visible = scoped.filter((r) => matches(r, filter));
+  const unread = rows.filter((r) => r.unread).length;
+  const clear = () => {
+    search("");
+    locate("*");
+    assignFilter("*");
+    pick("*");
+    choose("All");
+  };
+  const fields = (action: string) => ({
+    action,
+    pageId: fb.page_id,
+    revision: fb.revision,
+  });
+
+  async function run(action: string, extra: Record<string, unknown> = {}) {
+    if (task.current || busy || !snapshot) return;
+    const controller = new AbortController();
+    task.current = controller;
+    const signal = controller.signal;
+    stop.current = false;
+    work(action);
+    setError("");
+    message("");
+    const sync = action === "facebookComments";
+    let count = 0;
+    const errors: string[] = [];
+    try {
+      for (const p of sync ? targets : [null]) {
+        if (signal.aborted || stop.current) break;
+        if (p)
+          message(
+            "Syncing post " +
+              (count + errors.length + 1) +
+              " of " +
+              targets.length +
+              "…",
+          );
+        const response = await fetch("/api/hub", {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...fields(action),
+            ...extra,
+            ...(p ? { postId: p.id } : {}),
+          }),
+        });
+        const result = await response.json();
+        if (
+          !response.ok ||
+          result.connectionError ||
+          (sync && !result.commentsSynced)
+        ) {
+          errors.push(
+            (p ? stamp(p.published) + " · " : "") +
+              (result.error || result.connectionError || "Sync failed."),
+          );
+          if (
+            !sync ||
+            result.connectionError ||
+            [400, 401, 403, 409, 429].includes(response.status) ||
+            errors.length >= 3
+          )
+            break;
+        } else count++;
+      }
+      if (!signal.aborted) {
+        if (sync)
+          message(
+            (stop.current ? "Stopped. " : "") +
+              "Synced " +
+              count +
+              " of " +
+              targets.length +
+              " posts. Failed or skipped posts keep their previous comments.",
+          );
+        else if (count) {
+          message(
+            action === "facebookInboxSeen"
+              ? "Marked all loaded comments as read for you."
+              : "Assignment saved.",
+          );
+          if (action === "facebookInboxSeen" && filter === "New") choose("All");
+        }
+      }
+    } catch {
+      if (!signal.aborted) {
+        message("");
+        errors.push(
+          "Connection interrupted. Refresh to check which updates were saved.",
+        );
+      }
+    } finally {
+      if (!signal.aborted) {
+        try {
+          await reload();
+        } catch {
+          errors.push("Refresh the workspace for current results.");
+        }
+        setError(errors.join(" "));
+        work("");
+      }
+      task.current = null;
+    }
+  }
+  function draft(r: InboxRow) {
+    if (
+      r.pageOnly &&
+      !confirm(
+        "The Page has already replied. Prepare a follow-up after checking the conversation?",
+      )
+    )
+      return;
+    compose({
+      kind: "Reply",
+      platform: "Facebook",
+      station: r.keys.length === 1 ? r.keys[0] : "",
+      title: "Facebook reply · " + stamp(r.comment.created),
+      incoming: r.comment.text,
+      body:
+        r.pageOnly || r.comment.truncated || spam(r.comment.text)
+          ? ""
+          : r.analysis.reply,
+      category: "Feedback",
+      source: "",
+      facebook_comment: r.key,
+    });
+  }
+  if (!fb.page_id || !fb.synced)
+    return (
+      <section className="panel fb-empty">
+        <h2>Facebook comments</h2>
+        <p>
+          Connect your Facebook Page and sync the feed in Social accounts first.
+        </p>
+        <button onClick={accounts}>Social accounts</button>
+      </section>
+    );
+  if (loadError)
+    return (
+      <section className="panel fb-empty" role="alert">
+        Could not open the latest inbox. Refresh the workspace.
+        <button onClick={() => refresh(retry + 1)}>Retry</button>
+      </section>
+    );
+  if (!snapshot) return <p role="status">Loading saved comments…</p>;
+  if (selected && focus)
+    return (
+      <FacebookInbox
+        key={selected.id}
+        desk={desk}
+        post={selected}
+        posts={posts}
+        canSync={canSync}
+        busy={busy}
+        open={open}
+        compose={compose}
+        origin={focus.key}
+        select={(id) => thread(id ? { id, key: "other" } : undefined)}
+        syncComments={(postId) =>
+          save({ ...fields("facebookComments"), postId })
+        }
+        checkReply={(postId, commentId, synced) =>
+          save({ ...fields("facebookCheckReply"), postId, commentId, synced })
+        }
+      />
+    );
+  return (
+    <div className="ci fb-inbox">
+      <section className="panel ci-header">
+        <div className="fb-feed-top">
+          <div>
+            <h2>Facebook comments</h2>
+            <small>
+              {fb.name} · {Object.keys(snapshot.threads).length} of{" "}
+              {posts.length} posts synced · {rows.length} saved comments
+            </small>
+          </div>
+          <div className="ci-actions">
+            <button
+              disabled={locked || !unread || !local}
+              onClick={() =>
+                run("facebookInboxSeen", { through: snapshot.sequence })
+              }
+            >
+              Mark all as read ({unread})
+            </button>
+            {canSync && working !== "facebookComments" && (
+              <>
+                {post === "*" && (
+                  <select
+                    disabled={locked}
+                    aria-label="Posts to sync"
+                    value={scope}
+                    onChange={(e) => range(Number(e.target.value))}
+                  >
+                    <option value="25">All feed posts</option>
+                    {posts.length > 5 && <option value="5">Latest 5</option>}
+                    {posts.length > 10 && <option value="10">Latest 10</option>}
+                  </select>
+                )}
+                <button
+                  className="primary"
+                  disabled={
+                    locked ||
+                    !fb.ready ||
+                    fb.status === "Reconnect" ||
+                    !targets.length
+                  }
+                  onClick={() => run("facebookComments")}
+                >
+                  <RefreshCw size={16} />
+                  {post === "*"
+                    ? "Sync comments (" + targets.length + ")"
+                    : "Sync this post"}
+                </button>
+              </>
+            )}
+            {working === "facebookComments" && (
+              <button
+                onClick={() => {
+                  stop.current = true;
+                  message("Stopping after the current post…");
+                }}
+              >
+                Stop sync
+              </button>
+            )}
+          </div>
+        </div>
+        <small>
+          Up to 50 recent top-level comments per feed post.{" "}
+          {canSync
+            ? "Sync runs one post at a time. Stay on this page until it finishes."
+            : "A local admin can sync comments."}{" "}
+          New means newly imported since you marked this inbox as read.
+        </small>
+        {fb.status === "Reconnect" && (
+          <div className="fb-warning">
+            Reconnect the Page under Social accounts before syncing.
+          </div>
+        )}
+        {!posts.length && (
+          <button onClick={accounts}>Open Social accounts</button>
+        )}
+        {status && (
+          <div role="status" className="ci-status">
+            {status}
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="fb-warning">
+            {error}
+          </div>
+        )}
+      </section>
+      <div className="ci-metrics">
+        <div className="panel">
+          <small>
+            <Inbox size={17} /> Pending
+          </small>
+          <strong>{stats.pending}</strong>
+          <small>Of {scoped.length} matching comments</small>
+        </div>
+        <div className="panel">
+          <small>
+            <CheckCircle2 size={17} /> Replied
+          </small>
+          <strong>{stats.team + stats.pageOnly}</strong>
+          <small>
+            {stats.team} team · {stats.pageOnly} Page only
+          </small>
+        </div>
+        <div className="panel">
+          <small>
+            <MessagesSquare size={17} /> Reply rate
+          </small>
+          <strong>{stats.rate == null ? "—" : stats.rate + "%"}</strong>
+          <small>Known replies only</small>
+        </div>
+        <div className="panel">
+          <small>
+            <Timer size={17} /> Median response
+          </small>
+          <strong>{duration(stats.median)}</strong>
+          <small>{stats.measured} confirmed Hub sends</small>
+        </div>
+      </div>
+      <section className="panel ci-list">
+        <div className="ci-filters">
+          <input
+            type="search"
+            aria-label="Search comments and posts"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+            placeholder="Search comments and posts"
+          />
+          <select
+            aria-label="Filter by station"
+            value={station}
+            onChange={(e) => locate(e.target.value)}
+          >
+            <option value="*">All stations</option>
+            <option value="">Unassigned station</option>
+            {desk.directory.map((s) => (
+              <option value={s.station} key={s.station}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by teammate"
+            value={owner}
+            onChange={(e) => assignFilter(e.target.value)}
+          >
+            <option value="*">All teammates</option>
+            <option value="mine">Assigned to me</option>
+            <option value="">Needs assignment</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by post"
+            disabled={!!working}
+            value={post}
+            onChange={(e) => pick(e.target.value)}
+          >
+            <option value="*">All posts</option>
+            {posts.map((p) => (
+              <option key={p.id} value={p.id}>
+                {stamp(p.published)} · {p.text.slice(0, 60) || "No caption"}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="ci-actions" aria-label="Filter comments">
+          {filters.map((f) => (
+            <button
+              key={f}
+              aria-pressed={filter === f}
+              onClick={() => choose(f)}
+            >
+              {f} {scoped.filter((r) => matches(r, f)).length}
+            </button>
+          ))}
+        </div>
+        <div className="fb-feed-top">
+          <small>
+            {visible.length} results · Metrics above cover all statuses within
+            the search and dropdown filters.
+          </small>
+          <button className="text" onClick={clear}>
+            Clear filters
+          </button>
+        </div>
+        <details>
+          <summary>How are replies counted?</summary>
+          <p>
+            Team replies have a confirmed send or recorded link. Page only means
+            a Page reply was detected separately. Open a thread to check for
+            existing replies. Pending comments may already have a reply on
+            Facebook. Response time uses the comment date and direct Hub receipt
+            only. Topic and tone labels are estimates. Station labels come from
+            the post.
+          </p>
+        </details>
+        {!visible.length && (
+          <div className="fb-empty">
+            {rows.length
+              ? "No matching comments."
+              : canSync
+                ? "Sync comments to bring conversations into this inbox."
+                : "No comments saved yet."}
+          </div>
+        )}
+        {visible.slice(0, limit).map((r) => {
+          const { key, comment, item, post: p, analysis } = r;
+          return (
+            <article key={key} className="fb-comment">
+              <div className="fb-post-top">
+                <div className="ci-actions">
+                  <span className={"tag " + (r.pending ? "t0" : "t4")}>
+                    {r.pending
+                      ? "Pending"
+                      : r.team
+                        ? "Team replied"
+                        : "Page replied"}
+                  </span>
+                  {r.unread && <b className="ci-new">New</b>}
+                  {!comment.hidden && comment.text && (
+                    <small
+                      className={r.negative || r.complaint ? "ci-concern" : ""}
+                    >
+                      {analysis.tone} · {analysis.intent}
+                    </small>
+                  )}
+                </div>
+                <small>{stamp(comment.created)}</small>
+              </div>
+              <p dir="auto">
+                {comment.text || "No text available. Check the original."}
+              </p>
+              {matches(r, "Flagged") && (
+                <small className="fb-warning">
+                  {comment.hidden
+                    ? "Private details hidden."
+                    : comment.truncated
+                      ? "Text shortened. Check the original."
+                      : "Possible spam. Avoid unknown links."}
+                </small>
+              )}
+              {analysis.evidence && (
+                <small className="fb-warning">
+                  Check the source before repeating or disputing this claim.
+                </small>
+              )}
+              {item?.facebook_delivery === "Unconfirmed" && (
+                <small className="fb-warning">
+                  Unconfirmed delivery. Verify on Facebook before replying.
+                </small>
+              )}
+              {item && item.incoming !== comment.text && (
+                <small className="fb-warning">
+                  The original has changed. Check it before using the saved
+                  reply.
+                </small>
+              )}
+              <div className="ci-parent">
+                <small>
+                  {r.keys.map((k) => names.get(k)).join(" · ") ||
+                    "Unassigned station"}{" "}
+                  · {r.basis} · Synced {stamp(r.synced)}
+                </small>
+                <a target="_blank" rel="noreferrer" href={p.link}>
+                  {p.text.slice(0, 124) || "View post"}
+                  {p.text.length > 124 ? "…" : ""} <ExternalLink size={13} />
+                </a>
+              </div>
+              <div className="fb-feed-top">
+                {manager ? (
+                  <label className="ci-assign">
+                    Assign to
+                    <select
+                      aria-label={"Assign comment " + comment.id}
+                      disabled={locked}
+                      value={comment.assignee ?? ""}
+                      onChange={(e) =>
+                        run("facebookAssignComment", {
+                          postId: p.id,
+                          commentId: comment.id,
+                          synced: r.synced,
+                          version: comment.assignmentVersion ?? 0,
+                          assignee: e.target.value
+                            ? Number(e.target.value)
+                            : null,
+                        })
+                      }
+                    >
+                      <option value="">Unassigned</option>
+                      {comment.assignee && !r.owner && (
+                        <option disabled value={comment.assignee}>
+                          Reassign
+                        </option>
+                      )}
+                      {members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <small>
+                    {r.owner
+                      ? "Assigned to " +
+                        members.find((m) => m.id === r.owner)?.name
+                      : "Unassigned"}
+                  </small>
+                )}
+                <div className="ci-actions">
+                  <a
+                    href={facebookCommentLink(key)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    View comment <ExternalLink size={13} />
+                  </a>
+                  <button
+                    disabled={locked}
+                    onClick={() => thread({ id: p.id, key })}
+                  >
+                    Open thread
+                  </button>
+                  {item ? (
+                    <button disabled={locked} onClick={() => open(item)}>
+                      Open reply · {item.state}
+                    </button>
+                  ) : (
+                    comment.text &&
+                    !comment.hidden &&
+                    desk.me.role !== "Viewer" && (
+                      <button disabled={locked} onClick={() => draft(r)}>
+                        <PenLine size={15} />
+                        {r.pageOnly ? "Draft follow-up" : "Draft reply"}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            </article>
+          );
+        })}
+        {visible.length > limit && (
+          <button onClick={() => more(limit + 15)}>
+            Show more ({visible.length - limit} remaining)
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}

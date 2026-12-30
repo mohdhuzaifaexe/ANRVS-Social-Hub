@@ -599,6 +599,104 @@ async function readComments(
   );
 }
 
+// Local inbox operations never need the Page credential.
+export async function inboxSnapshot(
+  c: PoolClient,
+  me: Member,
+  revision: string | null,
+) {
+  const { rows } = await c.query(
+    `SELECT f.feed AS posts, f.comment_threads AS threads,
+      f.analytics->'tags' AS tags, f.inbox_seq AS sequence, m.facebook_seen AS seen
+    FROM facebook_connection f CROSS JOIN members m
+    WHERE f.slot=1 AND f.page_id IS NOT NULL AND f.revision::text=$1 AND m.id=$2`,
+    [revision, me.id],
+  );
+  if (!rows.length)
+    throw new PageError("Feed changed. Refresh the workspace.", 409);
+  return rows[0];
+}
+
+const inboxBase = z.object({
+  pageId: idSchema,
+  revision: z.number().int().positive(),
+});
+const inboxCommand = z.discriminatedUnion("action", [
+  inboxBase
+    .extend({
+      action: z.literal("facebookInboxSeen"),
+      through: z.number().int().nonnegative(),
+    })
+    .strict(),
+  inboxBase
+    .extend({
+      action: z.literal("facebookAssignComment"),
+      postId,
+      commentId: postId,
+      synced: z.string().max(40),
+      version: z.number().int().nonnegative(),
+      assignee: z.number().int().positive().nullable(),
+    })
+    .strict(),
+]);
+
+export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
+  const cmd = inboxCommand.parse(input);
+  if (cmd.action === "facebookInboxSeen") {
+    const result = await c.query(
+      `UPDATE members m SET facebook_seen=greatest(m.facebook_seen,$1)
+      FROM facebook_connection f WHERE f.slot=1 AND f.page_id=$2 AND f.revision=$3 AND f.inbox_seq >= $1 AND m.id=$4`,
+      [cmd.through, cmd.pageId, cmd.revision, me.id],
+    );
+    if (!result.rowCount)
+      throw new PageError("Inbox changed. Refresh the workspace.", 409);
+    return { seen: true };
+  }
+  if (!["Admin", "Reviewer"].includes(me.role))
+    throw new PageError("Only admins and reviewers can assign comments.", 403);
+  const { postId: post, assignee } = cmd;
+  // Use the same row lock as sync, reply checks, Page disconnect and direct sends.
+  const thread: CommentThread | undefined = (
+    await c.query(
+      `SELECT comment_threads->$1::text AS thread FROM facebook_connection
+     WHERE slot=1 AND page_id=$2 AND revision=$3 AND feed @> $4::jsonb FOR UPDATE`,
+      [post, cmd.pageId, cmd.revision, JSON.stringify([{ id: post }])],
+    )
+  ).rows[0]?.thread;
+  const target = thread?.comments.find((entry) => entry.id === cmd.commentId);
+  if (
+    !target ||
+    !thread ||
+    cmd.synced !== thread.synced ||
+    (target.assignmentVersion ?? 0) !== cmd.version
+  )
+    throw new PageError(
+      "The comment or assignment changed. Refresh before assigning.",
+      409,
+    );
+  let action = "cleared a Facebook comment assignment";
+  if (assignee !== null) {
+    const { rows } = await c.query(
+      "SELECT name FROM members WHERE id=$1 AND active AND role<>'Viewer' FOR SHARE",
+      [assignee],
+    );
+    if (!rows.length)
+      throw new PageError("Choose an active teammate with write access.", 409);
+    action = "assigned a Facebook comment to " + rows[0].name;
+  }
+  target.assignee = assignee;
+  target.assignmentVersion = cmd.version + 1;
+  await c.query(
+    "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb) WHERE slot=1",
+    [post, JSON.stringify(thread)],
+  );
+  await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [
+    me.id,
+    action,
+  ]);
+  return { assigned: true };
+}
+
 export async function savedComments(
   c: PoolClient,
   post: string,
@@ -937,16 +1035,21 @@ export async function facebookAction(
       const comments = await readComments(post, access, read, deadline);
       // Keep dated checks only for the same unchanged comment.
       for (const comment of comments) {
-        const prior = snapshot?.comments.find(
-          (c) => c.id === comment.id && c.text === comment.text,
-        );
-        if (prior?.replyCheck) comment.replyCheck = prior.replyCheck;
+        const prior = snapshot?.comments.find((c) => c.id === comment.id);
+        // Pre-upgrade comments start as read. Edits preserve ownership and arrival.
+        comment.arrival = prior ? (prior.arrival ?? 0) : (row.inbox_seq ?? 0) + 1;
+        if (prior?.assignmentVersion) {
+          comment.assignmentVersion = prior.assignmentVersion;
+          comment.assignee = prior.assignee;
+        }
+        if (prior?.replyCheck && prior.text === comment.text)
+          comment.replyCheck = prior.replyCheck;
       }
       thread = { synced: new Date().toISOString(), comments };
     }
     await c.query(
-      "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb),name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp() WHERE slot=1",
-      [post, JSON.stringify(thread), name],
+      "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb),name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp(),inbox_seq=inbox_seq+$4 WHERE slot=1",
+      [post, JSON.stringify(thread), name, action === "facebookComments" ? 1 : 0],
     );
     if (batch) {
       await event(

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { Pool, type PoolClient } from "pg";
 import {
   facebookAction,
+  manageInbox,
+  inboxSnapshot,
   manageSchedule,
   publishFacebookPost,
   sendFacebookReply,
@@ -285,6 +287,8 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
+    const inbox = req.nextUrl.searchParams.get("facebookInbox");
+    if (inbox !== null) return json(await inboxSnapshot(c, me, inbox));
     const post = req.nextUrl.searchParams.get("facebookThread");
     if (post !== null)
       return json(await savedComments(c, post, req.nextUrl.searchParams.get("revision")));
@@ -371,6 +375,13 @@ export async function GET(req: NextRequest) {
         FROM campaigns ORDER BY starts DESC,id DESC`)
     ).rows;
     return json({
+      unreadComments: (await c.query(
+        `SELECT count(*)::int AS total FROM facebook_connection f
+         CROSS JOIN members m CROSS JOIN LATERAL jsonb_each(f.comment_threads) t
+         CROSS JOIN LATERAL jsonb_array_elements(t.value->'comments') e
+         WHERE f.slot=1 AND f.page_id IS NOT NULL AND m.id=$1
+         AND (e.value->>'arrival')::int > m.facebook_seen`, [me.id]
+      )).rows[0].total,
       schedules: (await c.query(`SELECT s.id,s.item,s.status,s.note,m.name AS actor,
         to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
         FROM facebook_schedules s JOIN members m ON m.id=s.actor
@@ -504,6 +515,8 @@ export async function POST(req: NextRequest) {
           "Use the local 127.0.0.1 workspace for Facebook setup.",
           403,
         );
+      if (action === "facebookInboxSeen" || action === "facebookAssignComment")
+        return json(await manageInbox(c, me, input));
       if (
         action === "facebookSchedulePost" ||
         action === "facebookCancelSchedule"

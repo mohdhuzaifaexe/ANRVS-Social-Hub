@@ -6,6 +6,7 @@ import "./media.css";
 import "./versions.css";
 import "./assistant.css";
 import "./accounts.css";
+import "./comments.css";
 import "./analytics.css";
 import "./strategy.css";
 export const metadata = {

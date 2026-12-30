@@ -17,6 +17,7 @@ import { adaptCaption } from "../lib/assistant";
 import { indiaDay } from "../lib/calendar";
 import { FacebookDelivery } from "./facebook-delivery";
 import { Analytics } from "./analytics";
+import { Comments } from "./comments";
 import { Accounts } from "./accounts";
 import { Team } from "./team";
 import {
@@ -82,6 +83,7 @@ const pages = [
   "Assistant",
   "Social accounts",
   "Analytics",
+  "Comments",
 ];
 const icons = [
   LayoutDashboard,
@@ -96,6 +98,7 @@ const icons = [
   Lightbulb,
   Link2,
   ChartColumn,
+  MessageCircle,
 ];
 const states = ["Draft", "In review", "Changes", "Approved", "Shared"];
 const counts = ["Drafts", "In review", "Changes", "Approved", "Shared"];
@@ -673,6 +676,7 @@ export default function Home() {
               >
                 <Icon />
                 <span>{p}</span>
+                {i === 12 && desk.unreadComments > 0 && <em>{desk.unreadComments > 99 ? "99+" : desk.unreadComments}</em>}
                 {i === 3 && (
                   <em>{items.filter((t) => t.state === "In review").length}</em>
                 )}
@@ -722,7 +726,7 @@ export default function Home() {
           >
             {dark ? <Sun /> : <Moon />}
           </button>
-          <Notifications desk={desk} select={setItem} now={now} />
+          <Notifications comments={() => go(12)} desk={desk} select={setItem} now={now} />
 
           <button
             className="refresh tool"
@@ -737,6 +741,7 @@ export default function Home() {
             page !== 6 &&
             page !== 7 &&
             page !== 8 &&
+            page !== 12 &&
             page !== 11 &&
             page !== 10 && (
               <button
@@ -978,6 +983,17 @@ export default function Home() {
               </section>
             )}
           </div>
+        ) : page === 12 ? (
+          <Comments
+            key={desk.facebook.page_id || "none"}
+            desk={desk}
+            busy={busy}
+            open={setItem}
+            compose={setDraft}
+            reload={load}
+            accounts={() => go(10)}
+            save={act}
+          />
         ) : page === 11 ? (
           <Analytics
             now={now}
@@ -1004,6 +1020,7 @@ export default function Home() {
           />
         ) : page === 10 ? (
           <Accounts
+            comments={() => go(12)}
             key={desk.facebook.revision}
             compose={setDraft}
             open={setItem}

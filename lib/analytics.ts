@@ -83,8 +83,8 @@ function topic(text: string) {
   return "Other";
 }
 
-function attribution(
-  post: PerformancePost,
+export function attribution(
+  post: Pick<FacebookPost, "id" | "text" | "link">,
   page: string,
   items: Item[],
   stations: Station[],
