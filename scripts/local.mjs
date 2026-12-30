@@ -9,7 +9,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { join, dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
@@ -51,6 +51,8 @@ const files = [
   "app/facebook-inbox.tsx",
   "app/facebook-delivery.tsx",
   "app/accounts.css",
+  "scripts/scheduler.mjs",
+  "tests/schedule.test.mjs",
   "app/strategy.tsx",
   "app/strategy.css",
   "lib/strategy.ts",
@@ -282,6 +284,8 @@ async function main() {
       url +
       " | Leave this window open. Press Ctrl+C to stop the app.",
   );
+  const { startScheduler } = await import(pathToFileURL(join(root,"scripts","scheduler.mjs")).href);
+  process.env.ANRVS_LOCAL_SCHEDULER = "1";
   const child = spawn(
     process.execPath,
     [
@@ -296,12 +300,19 @@ async function main() {
     { cwd: root, stdio: "inherit" },
   );
   let done = false;
+  let stopWorker;
+  child.once("spawn", () => {
+    stopWorker = startScheduler();
+    console.log("Facebook scheduler running. Only explicitly confirmed schedules can publish.");
+  });
   child.once("exit", (code) => {
     done = true;
+    stopWorker?.();
     process.exitCode = code ?? 0;
   });
   child.once("error", () => {
     done = true;
+    stopWorker?.();
     process.exitCode = 1;
     console.error("Could not launch Next.js.");
   });

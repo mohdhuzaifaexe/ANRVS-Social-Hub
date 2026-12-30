@@ -398,3 +398,39 @@
   max-width: 100%;
   white-space: normal;
 }
+
+.fb-delivery label.fb-time {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0,1fr);
+}
+.fb-time input {
+  min-width: 0;
+  width: 100%;
+}
+.fb-queue {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+}
+.fb-queue summary {
+  cursor: pointer;
+  padding-block: 10px;
+  color: var(--green);
+  font-weight: 600;
+}
+.fb-queue button {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fb-queue button small {
+  width: 100%;
+}
+.fb-queue details button + button {
+  margin-top: 6px;
+}

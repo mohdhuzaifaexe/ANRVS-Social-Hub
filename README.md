@@ -104,7 +104,7 @@ If setup reports a connection error, check the PostgreSQL service, local port an
 
 ## Scope
 
-This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and image data is stored in PostgreSQL. Templates are fixed examples. Enter a separate draft per platform. There is no automatic fact checking, automated publishing, live analytics or connected AI.
+This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and image data is stored in PostgreSQL. Templates are fixed examples. Enter a separate draft per platform. Analytics refresh is manual. Only explicitly scheduled Facebook posts publish automatically. There is no automatic fact checking or connected AI.
 
 ## ANRVS-005 • Editorial dashboard
 
@@ -142,7 +142,7 @@ Start with the ANRVS-006A checkout. Back up important data before updating, appl
 2. Choose a day in Month or Week and use **Plan post** to select an unplanned post. To write one first, use **New post**, save the draft, then choose **Plan post** in its details. Station and platform filters prefill new drafts. Save separate posts for Facebook, Instagram and X.
 3. Choose a date and time in India, an optional campaign and an active assignee. Admins and reviewers can coordinate any unshared post. Creators can plan their own posts for themselves unless another teammate is assigned. Viewers can read the calendar. An assignment gives reminders and leaves authorship, approval and sharing permissions unchanged.
 4. Select a date for the day's list. Next 24h, Overdue and All cover all dates matching the filters. Use the pencil to reschedule or remove a plan. Removing it keeps the post. Changing a plan updates the post revision, so refresh before retrying stale edits.
-5. The bell shows upcoming and overdue work assigned to you. Time checks run while the app is open. Use Refresh for changes made by teammates. Review inactive assignments marked Reassign. There are no background alerts or automatic posts. Page identity checks are separate from calendar reminders.
+5. The bell shows upcoming and overdue work assigned to you. Time checks run while the app is open. Use Refresh for changes made by teammates. Review inactive assignments marked Reassign. A calendar plan alone does not authorize publishing. Page identity checks are separate from calendar reminders.
 6. After an approved post has been published manually, record its public platform link. Campaign progress counts shared posts against all posts attached to the campaign, independent of calendar filters. Shared plans remain in the history. Shortening a campaign cannot exclude a linked post.
 
 The calendar uses Monday-based weeks and IST even when the computer uses a different time zone. Plans store the intended publishing time, not proof of the actual publication time.
@@ -156,7 +156,7 @@ Apply to ANRVS-007. Back up important data with the private database stopped. Th
 - Search names, captions, alt text, station names or uploader names. Filter by station, uploader and usage. Open a thumbnail to view or download it, see the uploader and IST upload time, or start a post with **Use in post**.
 - In **New post → Add image**, pick a library image or upload directly without closing your draft. A post supports up to four distinct images from General or its own station. Move or detach images before saving. Replies remain text-only. Changing a station prompts before detaching incompatible images. Uploads persist even when the draft is discarded.
 - All signed-in teammates can view and download. Admins, reviewers and creators can upload. Uploaders with write access and admins may edit unused metadata. Only admins may permanently delete an unused image. Saved attachments protect the image and its metadata, even on drafts. Save a draft after detaching to release its reference. Stations with assigned images cannot be deleted.
-- Reviewers see the attachments in order. After approval, download and attach them manually, copy the approved wording and supply the alt text on the destination platform. The hub does not publish automatically.
+- Reviewers see the attachments in order. After approval, download and attach them manually, copy the approved wording and supply the alt text on the destination platform. See ANRVS-019 for optional Facebook scheduling.
 - The media and item_media tables are part of the private PostgreSQL database. Both image copies and thumbnails are included in database backups. The Windows launcher keeps them on this computer. An external DATABASE_URL stores images on that database server. Watch disk usage and keep backups private. No upload goes into public/ or Git. Activity shows recent team actions including uploads, edits and deletion.
 
 ## ANRVS-009 • Platform versions
@@ -182,7 +182,7 @@ Apply on ANRVS-009 and restart the app. No new packages, database changes or API
 
 ## ANRVS-011 • Social accounts and Facebook Page verification
 
-This local development pilot connects one managed Facebook Page. The admin uses a temporary user token from Meta's Graph API Explorer. This is a manual developer connection. A hosted service would need its own sign-in flow and applicable Meta approvals. ANRVS-012 adds optional manual feed sync. ANRVS-013 adds optional per-post comment sync. ANRVS-014 adds optional admin-confirmed Facebook replies. ANRVS-015 extends this to posts. Automatic posting, direct messages and background polling remain disabled. Instagram and X remain manual.
+This local development pilot connects one managed Facebook Page. The admin uses a temporary user token from Meta's Graph API Explorer. This is a manual developer connection. A hosted service would need its own sign-in flow and applicable Meta approvals. ANRVS-012 adds optional manual feed sync. ANRVS-013 adds optional per-post comment sync. ANRVS-014 adds optional admin-confirmed Facebook replies. ANRVS-015 extends this to posts. ANRVS-019 adds opt-in scheduled Facebook posts. Direct messages and automatic feed sync remain disabled. Instagram and X remain manual.
 
 ### Local setup
 
@@ -292,7 +292,7 @@ Apply after ANRVS-014A. Stop the local app and restart with `START.cmd` after ap
 
 1. Use a Page manager with the CREATE_CONTENT task. In the app's Pages use case, add **pages_manage_posts**. Generate a fresh temporary user token for the same app and Page with **pages_show_list**, **pages_read_engagement** and **pages_manage_posts**. Keep the existing permissions you use for comments, replies and business access. See Meta's [Page Feed](https://developers.facebook.com/docs/graph-api/reference/page/feed/) and [Page Photos](https://developers.facebook.com/docs/graph-api/reference/page/photos/) references.
 2. In **Social accounts**, choose **Reconnect by Page ID** and confirm the same Page. The Hub reads the user permission list at connection time and saves the post and Insights permission results alongside the existing Page connection. **Granted** is a snapshot. Meta still checks the Page and app access when publishing. A missing or unreadable grant leaves direct posts disabled. Keep tokens private.
-3. Check Facebook and coordinate with teammates to avoid duplicates. Check the box only when ready. **Publish now on Facebook** sends a real public post immediately, even if the calendar shows a later time. No scheduled or background sends are enabled. Other platform versions remain independent.
+3. Check Facebook and coordinate with teammates to avoid duplicates. Check the box only when ready. **Publish now on Facebook** sends a real public post immediately, even if the calendar shows a later time. Use the separate schedule button to publish later. Other platform versions remain independent.
 4. The server verifies the Page identity, approved revision and ordered attachments. It uploads up to four photos as unpublished files before one feed request. WebP is converted to PNG for delivery. Each resulting file must fit within 10 MB. If a photo fails, no partial feed post is requested. Staged images may remain temporarily with Meta.
 5. A successful response marks the post **Shared**, saves the ID and a Facebook link, and records the action in **Activity**. Open the link to verify it. Refresh **Facebook feed** using **Sync now** separately.
 
@@ -347,3 +347,15 @@ Open **Analytics → Content strategy** after the first analytics refresh. The t
 - **Topics and publishing times** compare median lifetime interactions by topic, weekday and six-hour IST window. Only posts at least 24 hours old at refresh with complete reaction, comment and share counts qualify. A group needs at least three qualifying posts for a ranking. Post age and audience differences affect these comparisons. They cannot predict future reach.
 
 Choose **Use as draft** to open the editor, then **Save draft** to keep the post. Use **Plan post** separately to set a date. Suggestions can change as drafts, plans and analytics change. This tab never schedules or publishes automatically.
+
+## Scheduled Facebook publishing (ANRVS-019)
+
+Apply to ANRVS-018 with the Hub stopped. Restart using **START.cmd** to install the new table and start the local worker. Existing plans remain reminders. No additional packages or Facebook permissions are needed beyond direct post publishing.
+
+1. Open an **Approved** Facebook post as a local admin. Confirm the destination Page, approved caption, ordered photos (up to four) and whether the post already exists on Facebook. An ordinary **Plan post** action never schedules delivery.
+2. Choose **Schedule Facebook post** for a preview. Set the publish time in IST, at least one minute and at most 90 days ahead. The checkbox and **Confirm schedule** authorize a real public post. Closing the preview without confirming makes no change.
+3. Open **Calendar** to see the queue across all stations. Use **Edit schedule** to review and confirm a new time. The old time remains active until the change succeeds. **Cancel schedule** stops a pending send and keeps the reminder. Changing the time updates the calendar, preserving campaign dates and assignment. Cancel first to reopen or manually share the post. A send already in progress may be too late to cancel.
+4. Keep the PC awake, online and the launcher running. The browser may close and the admin may sign out. This is a local queue, not a schedule stored at Meta. Running Next.js alone does not run the worker. Restart with START.cmd after downtime. Due jobs are checked about every ten seconds and handled sequentially. A post can start up to five minutes late. Later attempts fail without publishing. Network and upload time can delay delivery.
+5. Refresh the workspace for the latest status. **Schedule history** shows the 50 most recently updated outcomes and their scheduled times. **Activity** records scheduling changes. **Published** means Facebook returned a receipt. The item becomes **Shared** with a link. **Failed** requires manual review and a new confirmation. **Unconfirmed** blocks another direct send. Check Facebook before any action and record the public link only if the post is present. **Recorded** means the link was recorded manually.
+
+Schedules are tied to the approved version, caption, Page connection, attachments and scheduling admin. Reconnecting or disconnecting cancels pending schedules. Analytics refresh alone does not cancel them. Duplicate protection checks matching captions and ordered attachments in the Hub. Check the Page separately for posts made elsewhere. A committed guard precedes the public write. The worker never automatically retries an uncertain send.

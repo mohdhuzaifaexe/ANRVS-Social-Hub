@@ -639,7 +639,7 @@ export async function facebookStatus(c: PoolClient) {
   const { rows } = await c.query(
     "SELECT page_id,name,status,post_grant,insights_grant,verified,checked,revision,synced,sync_notice FROM facebook_connection WHERE slot=1",
   );
-  const status = { ...rows[0], ready: hasKey() };
+  const status = { ...rows[0], ready: hasKey(), scheduler:process.env.ANRVS_LOCAL_SCHEDULER==="1" };
   // ANRVS-012 also saved this informational message on successful syncs.
   if (
     status.sync_notice ===
@@ -1411,6 +1411,250 @@ async function stagePhoto(
   return data.id as string;
 }
 
+// ANRVS-019. Only the local launcher dispatches jobs. There is no HTTP tick endpoint.
+const scheduleRequest = postRequest.extend({
+  action: z.literal("facebookSchedulePost"),
+  at: z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/),
+});
+const cancelRequest = sendRequest
+  .pick({ id: true, revision: true, confirmed: true })
+  .extend({ action: z.literal("facebookCancelSchedule") });
+type Job = {
+  id: number;
+  item: number;
+  revision: number;
+  actor: number;
+  page_id: string;
+  due: Date;
+  images: number[];
+  signature: string;
+};
+type Mode = { at: string } | { job: Job };
+
+export function scheduleInstant(at: string, now = Date.now()) {
+  const due = Date.parse(at + ":00+05:30");
+  if (
+    !Number.isFinite(due) ||
+    new Date(due + 330 * 60000).toISOString().slice(0, 16) !== at ||
+    due - now < 60000 ||
+    due - now > 90 * 86400000
+  )
+    throw new PageError(
+      "Choose a valid IST time at least one minute and at most 90 days ahead.",
+    );
+  return new Date(due);
+}
+
+export async function manageSchedule(
+  c: PoolClient,
+  me: Member,
+  input: unknown,
+) {
+  if (me.role !== "Admin")
+    throw new PageError("Only admins can manage Facebook schedules.", 403);
+  const cancel = cancelRequest.safeParse(input);
+  if (cancel.success) {
+    const { id, revision } = cancel.data;
+    const item = await c.query(
+      "SELECT 1 FROM items WHERE id=$1 AND revision=$2 FOR UPDATE",
+      [id, revision],
+    );
+    if (
+      !item.rowCount ||
+      !(
+        await c.query(
+          "UPDATE facebook_schedules SET status='Cancelled',updated=clock_timestamp() WHERE item=$1 AND status='Scheduled' RETURNING id",
+          [id],
+        )
+      ).rowCount
+    )
+      throw new PageError(
+        "Schedule already changed or processing. Refresh and check Facebook.",
+        409,
+      );
+    await c.query(
+      "UPDATE items SET revision=revision+1,updated=clock_timestamp() WHERE id=$1",
+      [id],
+    );
+    await c.query(
+      "INSERT INTO events(actor,item,action) VALUES($1,$2,'cancelled Facebook scheduling and kept the calendar reminder')",
+      [me.id, id],
+    );
+    return { id, message: "Schedule cancelled. Calendar reminder kept." };
+  }
+  const data = scheduleRequest.safeParse(input);
+  if (!data.success)
+    throw new PageError("Review the post, date and Page, then confirm.");
+  if (process.env.ANRVS_LOCAL_SCHEDULER !== "1")
+    throw new PageError("Start the local scheduler using START.cmd.", 409);
+  const { at, ...post } = data.data;
+  return publishFacebookPost(
+    c,
+    me,
+    { ...post, action: "facebookPublishPost" },
+    async () => me,
+    readGraph,
+    fetch,
+    { at },
+  );
+}
+
+async function saveSchedule(
+  c: PoolClient,
+  me: Member,
+  post: z.infer<typeof postRequest>,
+  due: Date,
+  signature: string,
+) {
+  const { id, revision, pageId, images } = post;
+  const campaign = (
+    await c.query("SELECT campaign FROM post_plans WHERE item=$1 FOR UPDATE", [
+      id,
+    ])
+  ).rows[0]?.campaign;
+  if (
+    campaign &&
+    !(
+      await c.query(
+        "SELECT 1 FROM campaigns WHERE id=$1 AND ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN starts AND ends FOR SHARE",
+        [campaign, due],
+      )
+    ).rowCount
+  )
+    throw new PageError("Choose a time inside the campaign dates.", 409);
+  await c.query(
+    `INSERT INTO post_plans(item,due,assignee) VALUES($1,$2,$3)
+    ON CONFLICT(item) DO UPDATE SET due=excluded.due`,
+    [id, due, me.id],
+  );
+  const old = await c.query(
+    "UPDATE facebook_schedules SET status='Cancelled',note='Replaced by a new schedule',updated=clock_timestamp() WHERE item=$1 AND status='Scheduled'",
+    [id],
+  );
+  await c.query(
+    `INSERT INTO facebook_schedules(item,actor,page_id,revision,due,signature,images,status)
+     VALUES($1,$2,$3,$4,$5,$6,$7,'Scheduled')`,
+    [id, me.id, pageId, revision + 1, due, signature, images],
+  );
+  await c.query(
+    "UPDATE items SET revision=revision+1,facebook_delivery=NULL,updated=clock_timestamp() WHERE id=$1",
+    [id],
+  );
+  const when =
+    new Date(due.getTime() + 330 * 60000)
+      .toISOString()
+      .slice(0, 16)
+      .replace("T", " ") + " IST";
+  await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
+    me.id,
+    id,
+    (old.rowCount ? "rescheduled" : "scheduled") +
+      " public Facebook post for " +
+      when +
+      " · Page " +
+      pageId,
+  ]);
+  return {
+    id,
+    message:
+      "Scheduled for " + when + ". Keep the PC awake and START.cmd running.",
+  };
+}
+
+async function jobStatus(c: PoolClient, job: Job, status: string, note = "") {
+  const changed = await c.query(
+    `UPDATE facebook_schedules SET status=$2,note=$3,updated=clock_timestamp()
+    WHERE id=$1 AND status=$4`,
+    [
+      job.id,
+      status,
+      note,
+      status === "Unconfirmed" ? "Scheduled" : "Unconfirmed",
+    ],
+  );
+  if (!changed.rowCount) throw new PageError("Schedule changed.", 409);
+}
+
+// Owns both transactions. A committed Unconfirmed guard is never made retryable on an exception.
+export async function dispatchNext(
+  c: PoolClient,
+  read: ReadGraph = readGraph,
+  send: typeof fetch = fetch,
+) {
+  const job: Job | undefined = (
+    await c.query(
+      "SELECT * FROM facebook_schedules WHERE status='Scheduled' AND due<=clock_timestamp() ORDER BY due,id LIMIT 1",
+    )
+  ).rows[0];
+  if (!job) return false;
+  const authorize = async () => {
+    const member = (
+      await c.query(
+        "SELECT id,name,role FROM members WHERE id=$1 AND active AND role='Admin' FOR NO KEY UPDATE",
+        [job.actor],
+      )
+    ).rows[0];
+    if (!member)
+      throw new PageError("The scheduling admin no longer has access.", 403);
+    return member;
+  };
+  try {
+    await c.query("BEGIN");
+    const me = await authorize();
+    const page = (
+      await c.query(
+        "SELECT revision FROM facebook_connection WHERE slot=1 FOR UPDATE",
+      )
+    ).rows[0];
+    await c.query("SELECT id FROM items WHERE id=$1 FOR UPDATE", [job.item]);
+    if (
+      !(
+        await c.query(
+          "SELECT 1 FROM facebook_schedules WHERE id=$1 AND status='Scheduled' AND due<=clock_timestamp() FOR UPDATE",
+          [job.id],
+        )
+      ).rowCount
+    ) {
+      await c.query("ROLLBACK");
+      return false;
+    }
+    await publishFacebookPost(
+      c,
+      me,
+      {
+        action: "facebookPublishPost",
+        confirmed: true,
+        pageId: job.page_id,
+        pageRevision: page.revision,
+        id: job.item,
+        revision: job.revision,
+        images: job.images,
+      },
+      authorize,
+      read,
+      send,
+      { job },
+    );
+    await c.query("COMMIT");
+    return true;
+  } catch (error) {
+    await c.query("ROLLBACK");
+    // Match the original schedule ID. Never cancel a concurrent replacement.
+    const note =
+      error instanceof PageError &&
+      error.message === "Missed the five-minute publishing window."
+        ? error.message
+        : "Preflight failed. Check admin access, Page connection, approval, photos and duplicates.";
+    await c.query(
+      `WITH failed AS (
+       UPDATE facebook_schedules SET status='Failed',note=$2,updated=clock_timestamp()
+       WHERE id=$1 AND status='Scheduled' RETURNING actor,item)
+       INSERT INTO events(actor,item,action) SELECT actor,item,'Facebook schedule failed · ' || $2 FROM failed`,
+      [job.id, note],
+    );
+    return true;
+  }
+}
 export async function publishFacebookPost(
   c: PoolClient,
   me: Member,
@@ -1418,6 +1662,7 @@ export async function publishFacebookPost(
   reauthorize: () => Promise<Member>,
   read: ReadGraph = readGraph,
   send: typeof fetch = fetch,
+  mode?: Mode,
 ) {
   if (me.role !== "Admin")
     throw new PageError("Only local admins can publish Facebook posts.", 403);
@@ -1425,6 +1670,7 @@ export async function publishFacebookPost(
   if (!parsed.success)
     throw new PageError("Confirm one approved post, its photos and Page.");
   const { id, revision, pageId, pageRevision, images } = parsed.data;
+  const job = mode && "job" in mode ? mode.job : undefined;
   const log = async (action: string) => {
     await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
       me.id,
@@ -1496,16 +1742,57 @@ export async function publishFacebookPost(
       );
     const duplicate = await c.query(
       `SELECT 1 FROM items i WHERE i.id<>$1 AND i.kind='Post' AND i.platform='Facebook'
-       AND (i.state='Shared' OR i.facebook_delivery='Unconfirmed') AND i.body=$2
-       AND ARRAY(SELECT media_id FROM item_media WHERE item=i.id ORDER BY position)=$3::int[] LIMIT 1`,
-      [id, item.body, images],
+       AND (i.state='Shared' OR i.facebook_delivery='Unconfirmed' OR EXISTS
+       (SELECT 1 FROM facebook_schedules s WHERE s.item=i.id AND s.status='Scheduled')) AND i.body=$2
+       AND ARRAY(SELECT media_id FROM item_media WHERE item=i.id ORDER BY position)=$3::int[]
+       UNION ALL SELECT 1 FROM facebook_schedules WHERE item=$1 AND status='Scheduled' AND $4::boolean LIMIT 1`,
+      [id, item.body, images, !mode],
     );
     if (duplicate.rowCount)
       throw new PageError(
-        "An identical Facebook post is shared or unconfirmed. Check the Page before sharing.",
+        "An identical Facebook post is scheduled, shared or unconfirmed. Check the Page before sharing.",
         409,
       );
+    const due =
+      job?.due ?? (mode && "at" in mode ? scheduleInstant(mode.at) : null);
+    // Bind consent to the exact approved payload and connection, not the analytics revision.
+    const signature = due
+      ? createHmac("sha256", key())
+          .update(fb.secret)
+          .update(
+            JSON.stringify([
+              pageId,
+              fb.name,
+              me.id,
+              id,
+              job ? revision : revision + 1,
+              due.toISOString(),
+              item.body,
+              media.map((m) => [m.id, m.image_hash]),
+            ]),
+          )
+          .digest("hex")
+      : "";
+    if (job) {
+      if (
+        job.signature !== signature ||
+        !(
+          await c.query(
+            "SELECT 1 FROM post_plans WHERE item=$1 AND due=$2 FOR SHARE",
+            [id, job.due],
+          )
+        ).rowCount
+      )
+        throw new PageError("Scheduled content or connection changed.", 409);
+      if (
+        Date.now() < job.due.getTime() ||
+        Date.now() - job.due.getTime() > 300000
+      )
+        throw new PageError("Missed the five-minute publishing window.", 409);
+    }
     return {
+      due,
+      signature,
       body: item.body as string,
       name: fb.name as string,
       hashes: media.map((m) => m.image_hash),
@@ -1513,6 +1800,8 @@ export async function publishFacebookPost(
     };
   };
   const first = await lock(false);
+  if (mode && "at" in mode && first.due)
+    return saveSchedule(c, me, parsed.data, first.due, first.signature);
   const { access, body } = first;
   const name = await verify(pageId, access, read, Date.now() + 12000);
   if (first.name !== name)
@@ -1549,6 +1838,11 @@ export async function publishFacebookPost(
         502,
       );
     }
+  }
+  if (job) {
+    if (Date.now() - job.due.getTime() > 300000 && !unexpectedPublication)
+      throw new PageError("Missed the five-minute publishing window.", 409);
+    await jobStatus(c, job, "Unconfirmed");
   }
   // Staging is unpublished. Commit the guard before the only public feed write.
   await c.query(
@@ -1609,6 +1903,13 @@ export async function publishFacebookPost(
       "UPDATE items SET facebook_delivery='Rejected',revision=revision+1,updated=clock_timestamp() WHERE id=$1",
       [id],
     );
+    if (job)
+      await jobStatus(
+        c,
+        job,
+        "Failed",
+        "Facebook rejected the post. Check permissions and content.",
+      );
     await log("Facebook rejected a post");
     return {
       id,
@@ -1616,26 +1917,27 @@ export async function publishFacebookPost(
         "Meta rejected the post. Check Page access, pages_manage_posts and the approved content before retrying.",
     };
   }
-  const key = postId.safeParse(data?.id);
+  const receipt = postId.safeParse(data?.id);
   if (
     !response.ok ||
     data?.error ||
-    !key.success ||
-    key.data === pageId ||
-    key.data.includes(access) ||
-    (key.data.includes("_") && !key.data.startsWith(pageId + "_"))
+    !receipt.success ||
+    receipt.data === pageId ||
+    receipt.data.includes(access) ||
+    (receipt.data.includes("_") && !receipt.data.startsWith(pageId + "_"))
   )
     return uncertain();
   const link =
     "https://www.facebook.com/" +
     pageId +
     "/posts/" +
-    key.data.split("_").pop();
+    receipt.data.split("_").pop();
   await c.query(
     "UPDATE items SET state='Shared',facebook_delivery='Sent',facebook_post_id=$2,permalink=$3,revision=revision+1,updated=clock_timestamp() WHERE id=$1",
-    [id, key.data, link],
+    [id, receipt.data, link],
   );
-  await log("published a Facebook post · " + key.data);
+  if (job) await jobStatus(c, job, "Published");
+  await log("published a Facebook post · " + receipt.data);
   return {
     id,
     message: "Facebook confirmed the post. Open the saved link to review it.",

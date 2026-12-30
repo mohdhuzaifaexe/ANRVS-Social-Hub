@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Pool, type PoolClient } from "pg";
 import {
   facebookAction,
+  manageSchedule,
   publishFacebookPost,
   sendFacebookReply,
   facebookStatus,
@@ -324,10 +325,16 @@ export async function GET(req: NextRequest) {
     const items = (
       await c.query(
         `SELECT i.*,m.name AS writer,p.assignee,p.campaign,
+          job.status AS schedule_status,job.note AS schedule_note,
+          to_char(job.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD"T"HH24:MI') AS schedule_at,
+          job.updated AS schedule_updated,job.page_id AS schedule_page,
+          owner.name AS schedule_admin,
           ARRAY(SELECT media_id FROM item_media WHERE item=i.id ORDER BY position) AS images,
           to_char(p.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD"T"HH24:MI') AS due
           FROM items i JOIN members m ON m.id=i.author
-          LEFT JOIN post_plans p ON p.item=i.id ORDER BY updated DESC`,
+          LEFT JOIN post_plans p ON p.item=i.id
+          LEFT JOIN LATERAL (SELECT * FROM facebook_schedules WHERE item=i.id ORDER BY id DESC LIMIT 1) job ON true
+          LEFT JOIN members owner ON owner.id=job.actor ORDER BY i.updated DESC`,
       )
     ).rows;
     const events = (
@@ -364,6 +371,10 @@ export async function GET(req: NextRequest) {
         FROM campaigns ORDER BY starts DESC,id DESC`)
     ).rows;
     return json({
+      schedules: (await c.query(`SELECT s.id,s.item,s.status,s.note,m.name AS actor,
+        to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
+        FROM facebook_schedules s JOIN members m ON m.id=s.actor
+        WHERE s.status<>'Scheduled' ORDER BY s.updated DESC,s.id DESC LIMIT 50`)).rows,
       facebook: await facebookStatus(c),
       campaigns,
       media,
@@ -493,11 +504,36 @@ export async function POST(req: NextRequest) {
           "Use the local 127.0.0.1 workspace for Facebook setup.",
           403,
         );
+      if (
+        action === "facebookSchedulePost" ||
+        action === "facebookCancelSchedule"
+      )
+        return json(await manageSchedule(c, me, input));
       if (action === "facebookPublishPost")
-        return json(await publishFacebookPost(c, me, input, () => current(req, c)));
+        return json(
+          await publishFacebookPost(c, me, input, () => current(req, c)),
+        );
       if (action === "facebookSendReply")
-        return json(await sendFacebookReply(c, me, input, () => current(req, c)));
-      return json(await facebookAction(c, me, input));
+        return json(
+          await sendFacebookReply(c, me, input, () => current(req, c)),
+        );
+      const result = await facebookAction(c, me, input);
+      if (
+        [
+          "facebookConnect",
+          "facebookConnectById",
+          "facebookDisconnect",
+        ].includes(action)
+      ) {
+        await c.query(
+          `WITH stopped AS (
+          UPDATE facebook_schedules SET status='Cancelled',updated=clock_timestamp(),note='Page connection changed'
+          WHERE status='Scheduled' RETURNING item)
+          INSERT INTO events(actor,item,action) SELECT $1,item,'cancelled schedule after Page connection changed' FROM stopped`,
+          [me.id],
+        );
+      }
+      return json(result);
     }
     if (action === "logout") {
       await c.query("DELETE FROM sessions WHERE token=$1", [
@@ -887,6 +923,9 @@ export async function POST(req: NextRequest) {
     ).rows[0];
     if (!row || row.revision !== input.revision)
       throw new Problem("This item has changed. Refresh the workspace.", 409);
+    if (row.kind === "Post" && row.platform === "Facebook" &&
+      (await c.query("SELECT 1 FROM facebook_schedules WHERE item=$1 AND status='Scheduled'", [id])).rowCount)
+      throw new Problem("Ask an admin to cancel Facebook scheduling before changing this post.", 409);
     const reviewer = ["Admin", "Reviewer"].includes(me.role);
     if (action === "createVersions") {
       if (!canAdapt(row, me))
@@ -1039,6 +1078,8 @@ export async function POST(req: NextRequest) {
         row.platform === "X" ? "x.com" : row.platform.toLowerCase() + ".com";
       if (host !== domain && !host.endsWith("." + domain))
         throw new Problem("Use a link from " + domain + ".");
+      if(row.facebook_delivery==="Unconfirmed")
+        await c.query("UPDATE facebook_schedules SET status='Recorded',updated=clock_timestamp() WHERE item=$1 AND status='Unconfirmed'",[id]);
       state = "Shared";
     } else
       throw new Problem(

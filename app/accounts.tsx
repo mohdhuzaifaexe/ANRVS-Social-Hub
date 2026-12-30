@@ -379,7 +379,7 @@ export function Accounts({
                   <div className="fb-step">
                     <strong>Disconnect {fb.name}?</strong>
                     <p>
-                      This removes the stored Page token, feed, comments, analytics report,
+                      This cancels pending schedules and removes the stored Page token, feed, comments, analytics report,
                       follower history and manual labels from the Hub. Drafts and
                       Facebook posts stay unchanged. To
                       revoke the app’s access on Facebook, also remove it in
@@ -411,7 +411,7 @@ export function Accounts({
           <ShieldCheck />
           <span>
             Admins can sync posts and selected comment threads for the team.
-            Local admins can publish approved Facebook posts and replies after confirmation.
+            Local admins can publish approved posts and replies after confirmation. Reconnecting or disconnecting cancels pending Facebook schedules. Calendar reminders stay in place.
           </span>
         </div>
       </section>

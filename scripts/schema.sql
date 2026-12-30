@@ -164,3 +164,16 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS facebook_post_id text;
 ALTER TABLE facebook_connection
  ADD COLUMN IF NOT EXISTS insights_grant boolean,
  ADD COLUMN IF NOT EXISTS analytics jsonb;
+
+-- ANRVS-019. Calendar reminders alone never authorize a public write.
+CREATE TABLE IF NOT EXISTS facebook_schedules (
+ id serial PRIMARY KEY, item int NOT NULL REFERENCES items,
+ actor int NOT NULL REFERENCES members, page_id text NOT NULL,
+ revision int NOT NULL, due timestamptz NOT NULL,
+ signature text NOT NULL, images integer[] NOT NULL,
+ status text NOT NULL CHECK(status IN ('Scheduled','Cancelled','Failed','Unconfirmed','Published','Recorded')),
+ note text NOT NULL DEFAULT '', updated timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_facebook_schedule ON facebook_schedules(item) WHERE status='Scheduled';
+CREATE INDEX IF NOT EXISTS facebook_due ON facebook_schedules(due,id) WHERE status='Scheduled';
+CREATE INDEX IF NOT EXISTS facebook_schedule_history ON facebook_schedules(item,id DESC);

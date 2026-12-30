@@ -10,14 +10,19 @@ export function FacebookDelivery({
   item,
   busy,
   send,
+  cancel,
 }: {
   desk: Desk;
   item: Item;
   busy: boolean;
-  send: () => Promise<unknown>;
+  send: (at?: string) => Promise<unknown>;
+  cancel: () => Promise<unknown>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [checked, setChecked] = useState(false);
+  const active = item.schedule_status === "Scheduled";
+  const [later, setLater] = useState(active);
+  const [at, setAt] = useState(item.due || "");
   const fb = desk.facebook;
   const post = item.kind === "Post";
   const [loaded, setLoaded] = useState<number[]>([]);
@@ -36,6 +41,22 @@ export function FacebookDelivery({
     window.location.protocol !== "http:"
   )
     return null;
+  const stop = active && (
+    <button
+      className="disconnect"
+      disabled={busy}
+      onClick={() => {
+        if (
+          confirm(
+            "Cancel automatic publishing? The calendar reminder will stay.",
+          )
+        )
+          void cancel();
+      }}
+    >
+      Cancel schedule
+    </button>
+  );
   if (
     !fb.ready ||
     fb.status !== "Verified" ||
@@ -44,8 +65,8 @@ export function FacebookDelivery({
   )
     return (
       <small>
-        Verify the original Facebook Page under Social accounts to enable direct{" "}
-        {post ? "posts" : "replies"}.
+        {stop} Verify the original Facebook Page under Social accounts to enable
+        direct {post ? "posts" : "replies"}.
       </small>
     );
 
@@ -75,8 +96,8 @@ export function FacebookDelivery({
         </small>
         {fb.post_grant !== true && (
           <small className="fb-warning">
-            Preview only. Reconnect by Page ID with pages_manage_posts under
-            Social accounts to enable publishing.
+            {stop} Preview only. Reconnect by Page ID with pages_manage_posts
+            under Social accounts to enable publishing.
           </small>
         )}
         {item.facebook_delivery === "Rejected" && (
@@ -86,13 +107,35 @@ export function FacebookDelivery({
           </small>
         )}
         {!confirming ? (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => setConfirming(true)}
-          >
-            Preview Facebook post
-          </button>
+          <div className="row">
+            {!active && (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => {
+                  setLater(false);
+                  setConfirming(true);
+                }}
+              >
+                Preview Facebook post
+              </button>
+            )}
+            {fb.post_grant && fb.scheduler && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setLater(true);
+                  setConfirming(true);
+                }}
+              >
+                {active ? "Edit schedule" : "Schedule Facebook post"}
+              </button>
+            )}
+            {fb.post_grant && stop}
+            {fb.post_grant && !fb.scheduler && (
+              <small>Run START.cmd for scheduled publishing.</small>
+            )}
+          </div>
         ) : (
           <>
             <div className="fb-publish-card">
@@ -123,7 +166,35 @@ export function FacebookDelivery({
               {images.some((m) => m.format === "webp") &&
                 " WebP photos are converted to PNG."}
             </small>
-            {item.due && (
+            {later && (
+              <>
+                <label className="fb-time">
+                  Publish date and time (IST)
+                  <input
+                    type="datetime-local"
+                    required
+                    value={at}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setAt(e.target.value);
+                      setChecked(false);
+                    }}
+                  />
+                </label>
+                <small>
+                  Choose 1 minute to 90 days ahead. This also updates the
+                  calendar reminder. Keep START.cmd running and the PC awake and
+                  online. The Hub skips posts more than five minutes late.
+                </small>
+                {active && (
+                  <small className="fb-warning">
+                    The existing schedule stays active until the change is
+                    saved.
+                  </small>
+                )}
+              </>
+            )}
+            {!later && item.due && (
               <small className="fb-warning">
                 Planned for {item.due.replace("T", " ")} IST. This will publish
                 now.
@@ -139,12 +210,17 @@ export function FacebookDelivery({
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={busy || !ready}
+                  disabled={busy || !ready || (later && !at)}
                   onChange={(event) => setChecked(event.target.checked)}
                 />
                 <span>
-                  I checked the Page for duplicates and reviewed the content.
-                  Publish this post publicly now.
+                  I checked the Page for duplicates and reviewed the content.{" "}
+                  {later
+                    ? "Authorize automatic public posting" +
+                      (at
+                        ? " on " + at.replace("T", " ") + " IST."
+                        : " at the selected time.")
+                    : "Publish this post publicly now."}
                 </span>
               </label>
             )}
@@ -155,15 +231,23 @@ export function FacebookDelivery({
               {fb.post_grant && (
                 <button
                   className="primary"
-                  disabled={busy || !ready || !checked}
+                  disabled={busy || !ready || !checked || (later && !at)}
                   onClick={async () => {
                     setChecked(false);
-                    await send();
+                    await send(later ? at : undefined);
                     reset();
                   }}
                 >
                   <Send size={16} />{" "}
-                  {busy ? "Publishing…" : "Publish now on Facebook"}
+                  {later
+                    ? busy
+                      ? "Saving…"
+                      : active
+                        ? "Save new time"
+                        : "Confirm schedule"
+                    : busy
+                      ? "Publishing…"
+                      : "Publish now on Facebook"}
                 </button>
               )}
             </div>

@@ -81,6 +81,12 @@ export type Campaign = {
   revision: number;
 };
 export type Item = Draft & {
+  schedule_status?: "Scheduled" | "Cancelled" | "Failed" | "Published" | "Unconfirmed" | "Recorded" | null;
+  schedule_note?: string | null;
+  schedule_admin?: string | null;
+  schedule_at?: string | null;
+  schedule_updated?: string | null;
+  schedule_page?: string | null;
   facebook_delivery?: "Unconfirmed" | "Rejected" | "Sent" | null;
   facebook_post_id?: string | null;
   facebook_reply_id?: string | null;
@@ -113,6 +119,7 @@ export function canReopenFacebookReply(item: Item, member: Member) {
 }
 
 export function canReopenFacebookPost(item: Item, member: Member) {
+  if (item.schedule_status === "Scheduled") return false;
   return (
     member.role !== "Viewer" && member.id === item.author &&
     item.state === "Approved" && item.kind === "Post" &&
@@ -177,8 +184,10 @@ export type FacebookPost = {
   shares: number | null;
 };
 export type Desk = {
+  schedules: {id:number; item:number; status:string; note:string; actor:string; due:string}[];
   facebook: {
     insights_grant: boolean | null;
+    scheduler: boolean;
     post_grant: boolean | null;
     synced: string | null;
     sync_notice: string | null;
@@ -329,6 +338,7 @@ export function suggest(comment: string) {
 }
 
 export function canAdapt(item: Item, member: Member) {
+  if (item.schedule_status === "Scheduled") return false;
   return (
     item.kind === "Post" &&
     member.role !== "Viewer" &&

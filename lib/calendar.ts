@@ -45,6 +45,7 @@ export function manager(me: Member) {
   return me.role === "Admin" || me.role === "Reviewer";
 }
 export function canPlan(me: Member, i: Item) {
+  if (i.schedule_status === "Scheduled") return false;
   return (
     i.kind === "Post" &&
     i.state !== "Shared" &&

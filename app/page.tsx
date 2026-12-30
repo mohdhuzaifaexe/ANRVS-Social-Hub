@@ -350,7 +350,9 @@ export default function Home() {
     } catch (e) {
       const message = e instanceof Error ? e.message : "Please retry.";
       if (data?.action === "facebookComments" || data?.action === "facebookCheckReply") return message;
-      setError(data?.action === "facebookSendReply" || data?.action === "facebookPublishPost"
+      setError(data?.action === "facebookSchedulePost" || data?.action === "facebookCancelSchedule"
+        ? message + " Refresh Calendar to verify the schedule."
+        : data?.action === "facebookSendReply" || data?.action === "facebookPublishPost"
         ? message + " Refresh the item and check Facebook before any further action."
         : message);
     } finally {
@@ -932,6 +934,7 @@ export default function Home() {
                     {t.title}
                     <small>
                       {t.kind} · {label(t.station)} · {t.writer}
+                      {t.schedule_status === "Scheduled" && " · Scheduled " + t.schedule_at?.replace("T"," ") + " IST"}
                     </small>
                   </span>
                   {tag(t.state)}
@@ -1086,7 +1089,7 @@ export default function Home() {
           </section>
         )}
         <p className="foot">
-          <Link2 /> No automatic publishing or sync · All times in IST.
+          <Link2 /> Only confirmed Facebook schedules publish automatically · All times in IST.
         </p>
       </main>
       {planner && (
@@ -1398,6 +1401,27 @@ export default function Home() {
                     now={now}
                     show={showPlan}
                   />
+                  {item.schedule_status && (
+                    <section className="fb-delivery">
+                      <strong>
+                        Facebook schedule · {item.schedule_status}
+                      </strong>
+                      <small>
+                        {item.schedule_at?.replace("T", " ")} IST ·{" "}
+                        {item.schedule_admin} · Page {item.schedule_page}
+                      </small>
+                      {item.schedule_note && (
+                        <small>{item.schedule_note}</small>
+                      )}
+                      {item.schedule_status === "Scheduled" && (
+                        <small>
+                          Keep START.cmd running and the PC online. Refresh to
+                          check delivery. Cancel scheduling before editing the
+                          post.
+                        </small>
+                      )}
+                    </section>
+                  )}
                   {item.note && <p>Reviewer feedback — {item.note}</p>}
                   {edit && (
                     <div className="row">
@@ -1474,25 +1498,46 @@ export default function Home() {
                       )}
                       {(item.facebook_comment || (item.kind === "Post" && item.platform === "Facebook")) && (
                         <FacebookDelivery
-                          key={[item.id, item.revision, desk.facebook.revision].join(":")}
+                          key={[
+                            item.id,
+                            item.revision,
+                            desk.facebook.revision,
+                          ].join(":")}
                           desk={desk}
                           item={item}
                           busy={busy}
-                          send={() => change(item.kind === "Post" ? "facebookPublishPost" : "facebookSendReply", {
-                            ...(item.kind === "Post" ? { images: item.images ?? [] } : {}),
-                            pageId: desk.facebook.page_id,
-                            pageRevision: desk.facebook.revision,
-                            confirmed: true,
-                          })}
+                          cancel={() =>
+                            change("facebookCancelSchedule", {
+                              confirmed: true,
+                            })
+                          }
+                          send={(at) =>
+                            change(
+                              at
+                                ? "facebookSchedulePost"
+                                : item.kind === "Post"
+                                  ? "facebookPublishPost"
+                                  : "facebookSendReply",
+                              {
+                                ...(at ? { at } : {}),
+                                ...(item.kind === "Post"
+                                  ? { images: item.images ?? [] }
+                                  : {}),
+                                pageId: desk.facebook.page_id,
+                                pageRevision: desk.facebook.revision,
+                                confirmed: true,
+                              },
+                            )
+                          }
                         />
                       )}
-                      {item.facebook_delivery !== "Unconfirmed" && (
+                      {item.schedule_status !== "Scheduled" && item.facebook_delivery !== "Unconfirmed" && (
                       <button disabled={busy} onClick={() => copy(item.body)}>
                         <Copy />
                         {copied ? "Copied" : "Copy approved text"}
                       </button>
                       )}
-                      {(review || own) && (
+                      {item.schedule_status !== "Scheduled" && (review || own) && (
                         <form
                           onSubmit={(e) => {
                             e.preventDefault();

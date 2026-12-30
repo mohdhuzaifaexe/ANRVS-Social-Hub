@@ -285,8 +285,8 @@ export function PlanDialog({
               </select>
             </label>
             <p>
-              Assignment sets reminders. Approval and manual sharing permissions
-              stay the same.
+              Saving a plan sets a reminder only. An admin can schedule
+              publishing separately from an approved Facebook post.
             </p>
           </>
         ) : (
@@ -389,6 +389,9 @@ export function Calendar({
         year: "numeric",
         timeZone: "UTC",
       });
+  const queued = items
+    .filter((i) => i.schedule_status === "Scheduled")
+    .sort((a, b) => a.schedule_at!.localeCompare(b.schedule_at!));
   function openCampaign(c: Campaign) {
     setPlace("");
     setChannel("");
@@ -402,7 +405,8 @@ export function Calendar({
     <div className="planner" id="calendar-top">
       <div className="cal-top">
         <p>
-          <Clock3 size={16} /> IST · Manual publishing
+          <Clock3 size={16} /> IST · Plans are reminders. Only confirmed
+          Facebook schedules publish.
         </p>
         {write && (
           <button
@@ -426,6 +430,45 @@ export function Calendar({
           </button>
         )}
       </div>
+      {(queued.length > 0 || desk.schedules.length > 0) && (
+        <section className="panel fb-queue">
+          <h2>Facebook publishing · {queued.length} scheduled</h2>
+          <small>
+            All stations · Refresh the workspace for the latest status.
+          </small>
+          {queued.map((i) => (
+            <button key={i.id} onClick={() => select(i)}>
+              <strong>{i.title}</strong>
+              <span>
+                {i.schedule_at?.replace("T", " ")} IST · {i.schedule_admin}
+              </span>
+            </button>
+          ))}
+          {desk.schedules.length > 0 && (
+            <details>
+              <summary>
+                Schedule history · latest {desk.schedules.length}
+              </summary>
+              {desk.schedules.map((entry) => {
+                const post = items.find((i) => i.id === entry.item);
+                return (
+                  post && (
+                    <button key={entry.id} onClick={() => select(post)}>
+                      <strong>
+                        {entry.status} · {post.title}
+                      </strong>
+                      <span>
+                        {entry.due} IST · {entry.actor}
+                      </span>
+                      {entry.note && <small>{entry.note}</small>}
+                    </button>
+                  )
+                );
+              })}
+            </details>
+          )}
+        </section>
+      )}
       <section className="panel cal-board">
         <div className="cal-heading">
           <h2>{title}</h2>
@@ -597,7 +640,8 @@ export function Calendar({
                     .join(" · ")}
                 </small>
                 <small>
-                  {i.state} {reminder(i, now) && <b> · {reminder(i, now)}</b>}
+                  {i.schedule_status === "Scheduled" ? "Scheduled" : i.state}{" "}
+                  {reminder(i, now) && <b> · {reminder(i, now)}</b>}
                 </small>
               </button>
               {canPlan(me, i) && (
