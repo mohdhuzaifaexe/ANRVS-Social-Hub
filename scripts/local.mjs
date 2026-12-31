@@ -67,6 +67,7 @@ const files = [
   "lib/reply-guide.ts",
   "lib/reply-assist.ts",
   "lib/reply-context.ts",
+  "app/station-proof.tsx",
   "app/tracker-import.tsx",
   "lib/tracker.ts",
   "tests/tracker.test.mjs",

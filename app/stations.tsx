@@ -1,4 +1,5 @@
 "use client";
+import { ProofEditor, ProofDetails, readProof } from "./station-proof";
 import { TrackerImport } from "./tracker-import";
 import { useRef, useState } from "react";
 import {
@@ -36,6 +37,8 @@ import {
   followUps,
   isClosed,
   latestRecords,
+  readyForReview,
+  independentlyReviewed,
 } from "../lib/evidence";
 
 type Props = {
@@ -179,6 +182,7 @@ export function Stations({
     ),
     "All reminders": tasks,
     "No reminder": latest.filter((e) => !isClosed(e.status) && !e.follow_up),
+    "Awaiting review": latest.filter(e => readyForReview(e) && !independentlyReviewed(e)),
     Sources: latest.filter((e) => e.evidence !== "None"),
     "Check source": latest.filter(
       (e) => evidenceState(e, today) !== "Document checked",
@@ -271,6 +275,7 @@ export function Stations({
   async function submit(form: HTMLFormElement) {
     if (!editor || busy) return;
     const fields = Object.fromEntries(new FormData(form));
+    const proof = editor.type === "topic" && desk.proofReady ? readProof(fields) : undefined;
     const result = await save(
       editor.type === "station"
         ? {
@@ -281,6 +286,7 @@ export function Stations({
           }
         : {
             ...fields,
+            proof,
             action: entry ? "editTopic" : "addTopic",
             station: current.station,
             topic: entry?.topic,
@@ -512,6 +518,10 @@ export function Stations({
                 <b className="stage">{e.status}</b>
               </div>
               <Details entry={e} today={today} />
+              <ProofDetails desk={desk} e={e} busy={busy} review={() => void save({
+                action: "reviewSource", topic: e.topic, station: e.station,
+                revision: e.revision, confirm: true,
+              })} />
               {!!prior.length && (
                 <details>
                   <summary>Previous updates ({prior.length})</summary>
@@ -521,6 +531,7 @@ export function Stations({
                         {v.title} · {v.status}
                       </strong>
                       <Details entry={v} />
+                      <ProofDetails desk={desk} e={v} />
                     </div>
                   ))}
                 </details>
@@ -753,6 +764,8 @@ export function Stations({
                     ))}
                   </select>
                 </label>
+                <ProofEditor desk={desk} entry={entry} kind={kind} status={status}
+                  document={evidence !== "None"} reset={() => setChecked(false)} />
                 {kind === "Project" && (
                   <small>
                     Beyond Proposed, add a dated document. Check its contents

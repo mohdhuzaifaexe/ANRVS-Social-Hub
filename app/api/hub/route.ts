@@ -21,7 +21,7 @@ import {
   PageError,
 } from "../../../lib/facebook";
 import {batchEligible, batchLimit, batchBodyLimit, privateReply} from "../../../lib/inbox";
-import { isClosed } from "../../../lib/evidence";
+import { isClosed, readyForReview } from "../../../lib/evidence";
 import { indiaDay } from "../../../lib/calendar";
 import { z } from "zod";
 import {
@@ -48,6 +48,7 @@ import {
   kinds,
   stages,
   evidenceTypes,
+  claimTypes,
   isBuiltInStation,
   stations,
   type Member,
@@ -139,7 +140,71 @@ const stationFields = z.object({
       "Use 1–8 letters or digits, starting with a letter.",
     ),
 });
+const proofLink = z.string().trim().max(1200).refine((value) => {
+  if (!value) return true;
+  try {
+    const link = new URL(value);
+    return value.startsWith("https://") && !link.username && !link.password &&
+      !/[\s\\]/u.test(value);
+  } catch { return false; }
+}, "Use an HTTPS link without credentials.");
+const proofFields = z.strictObject({
+  issuer: z.string().trim().max(140),
+  page_ref: z.string().trim().max(60),
+  excerpt: z.string().max(1500),
+  claim_type: z.union([z.literal(""), z.enum(claimTypes)]),
+  issue_owner: integer.nullable(),
+  original_post: proofLink,
+  correction_url: proofLink,
+  resolution_proof: proofLink,
+});
+async function proofReady(c: PoolClient) {
+  return !!(await c.query("SELECT to_regclass('public.station_proof') AS proof")).rows[0].proof;
+}
+
+async function saveProof(
+  c: PoolClient, topic: string, revision: number, f: z.infer<typeof logFields>,
+) {
+  const p = f.proof;
+  if (!(await proofReady(c))) {
+    if (p && Object.values(p).some(Boolean))
+      throw new Problem("Run local database setup before saving evidence details.", 409);
+    return;
+  }
+  if (!p) {
+    if (revision > 1 && (await c.query(
+      "SELECT 1 FROM station_proof WHERE topic=$1 AND revision=$2", [topic, revision-1],
+    )).rowCount) throw new Problem("Refresh to edit the current evidence details.", 409);
+    return;
+  }
+  if (!Object.values(p).some(Boolean)) return;
+  if (p.issue_owner !== null) {
+    if (f.kind !== "Issue" || !(await c.query(
+      "SELECT 1 FROM members WHERE id=$1 AND active AND role <> 'Viewer' FOR SHARE",
+      [p.issue_owner],
+    )).rowCount) throw new Problem("Choose an active team writer for an issue.");
+  }
+  if (p.resolution_proof && (f.kind !== "Issue" || f.status !== "Resolved"))
+    throw new Problem("Resolution proof belongs to a resolved issue.");
+  if (!!p.original_post !== !!p.correction_url ||
+      (p.original_post && new URL(p.original_post).href === new URL(p.correction_url).href))
+    throw new Problem("Add separate links for the original post and its correction.");
+  if (f.evidence === "None" && (p.issuer || p.page_ref || p.excerpt))
+    throw new Problem("Select a source type before entering document details.");
+  if (p.excerpt && !p.excerpt.trim()) throw new Problem("Enter a document excerpt or leave it empty.");
+  if (f.kind === "Project" && f.status !== "Proposed" &&
+      ["Petition","Field report","Survey"].includes(p.claim_type))
+    throw new Problem("A petition, field report or survey cannot establish project approval.");
+  await c.query(
+    `INSERT INTO station_proof(topic,revision,issuer,page_ref,excerpt,claim_type,issue_owner,
+      original_post,correction_url,resolution_proof) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [topic,revision,p.issuer,p.page_ref,p.excerpt,p.claim_type,p.issue_owner,
+      p.original_post,p.correction_url,p.resolution_proof],
+  );
+}
+
 const logFields = z.object({
+  proof: proofFields.optional(),
   follow_up: planDate.nullable().optional(),
   source_checked: z.boolean().default(false),
   title: z.string().trim().min(1).max(140),
@@ -415,10 +480,13 @@ export async function GET(req: NextRequest) {
     const activeTopics = await trackerReady(c)
       ? "WHERE NOT EXISTS (SELECT 1 FROM tracker_links t WHERE t.topic=l.topic AND NOT t.active)"
       : "";
+    const hasProof = await proofReady(c);
+    const proofSelect = hasProof ? "to_jsonb(p) - 'topic' - 'revision'" : "NULL::jsonb";
+    const proofJoin = hasProof ? "LEFT JOIN station_proof p ON p.topic=l.topic AND p.revision=l.revision" : "";
     const log = (
-      await c.query(`SELECT l.*, to_char(l.document_date,'YYYY-MM-DD') AS document_date,
+      await c.query(`SELECT l.*, ${proofSelect} AS proof, to_char(l.document_date,'YYYY-MM-DD') AS document_date,
       to_char(l.follow_up,'YYYY-MM-DD') AS follow_up, m.name AS editor
-      FROM station_log l JOIN members m ON m.id=l.actor ${activeTopics} ORDER BY l.updated DESC, l.revision DESC, l.topic`)
+      FROM station_log l JOIN members m ON m.id=l.actor ${proofJoin} ${activeTopics} ORDER BY l.updated DESC, l.revision DESC, l.topic`)
     ).rows;
     const campaigns = (
       await c.query(`SELECT id,name,goal,revision,
@@ -439,6 +507,7 @@ export async function GET(req: NextRequest) {
         to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
         FROM facebook_schedules s JOIN members m ON m.id=s.actor
         WHERE s.status<>'Scheduled' ORDER BY s.updated DESC,s.id DESC LIMIT 50`)).rows,
+      proofReady: hasProof,
       replyAssistance: me.role !== "Viewer" ? config()?.mode ?? "off" : "off",
       preview: process.env.ANRVS_PREVIEW === "1",
       facebook: await facebookStatus(c),
@@ -1033,6 +1102,35 @@ export async function POST(req: NextRequest) {
       ]);
       return json({ stationKey: key });
     }
+    if (action === "reviewSource") {
+      if (me.role !== "Admin" && me.role !== "Reviewer")
+        throw new Problem("A reviewer or admin must check the document.", 403);
+      const { topic, revision, station } = z.strictObject({
+        action: z.literal("reviewSource"), topic: z.string().min(1).max(80),
+        revision: integer, station: z.string().min(1).max(80), confirm: z.literal(true),
+      }).parse(input);
+      if (!(await proofReady(c))) throw new Problem("Run local database setup first.", 409);
+      // A station edit or Tracker import must not move the current revision during review.
+      await c.query("SELECT 1 FROM stations WHERE station=$1 FOR UPDATE", [station]);
+      const e = (await c.query(
+        `SELECT l.*,to_jsonb(p) AS proof FROM station_log l
+         LEFT JOIN station_proof p USING(topic,revision)
+         WHERE l.topic=$1 AND l.station=$2 ORDER BY l.revision DESC LIMIT 1`,
+        [topic, station],
+      )).rows[0];
+      if (!e || e.revision !== revision || !readyForReview(e))
+        throw new Problem("Review the latest checked revision with complete source details.", 409);
+      if (e.author === me.id || e.actor === me.id)
+        throw new Problem("Another team member must review this source.", 403);
+      const result = await c.query(
+        `UPDATE station_proof SET reviewer=$3, reviewed_at=clock_timestamp()
+         WHERE topic=$1 AND revision=$2 AND reviewer IS NULL`, [topic,revision,me.id],
+      );
+      if (!result.rowCount) throw new Problem("This source already has a review.", 409);
+      await c.query("INSERT INTO events(actor,action) VALUES($1,$2)",
+        [me.id, "independently reviewed station source · " + station + " · v" + revision]);
+      return json({ stationKey: station });
+    }
     if (action === "addTopic" || action === "editTopic") {
       const f = logFields.parse(input);
       const adding = action === "addTopic";
@@ -1107,6 +1205,7 @@ export async function POST(req: NextRequest) {
           f.source_checked,
         ],
       );
+      await saveProof(c, topic, revision, f);
       await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [
         me.id,
         (adding ? "added " : "updated ") +

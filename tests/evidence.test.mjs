@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { followLabel, followUps, latestRecords } from "../lib/evidence.ts";
+import { independentlyReviewed, readyForReview, followLabel, followUps, latestRecords } from "../lib/evidence.ts";
 import { indiaDay } from "../lib/calendar.ts";
 import { evidenceState, sourceReply, sourceState } from "../lib/reply-guide.ts";
 
@@ -96,4 +96,18 @@ test("source replies expose only a fixed subject, document type and date for a c
   assert.equal(reply({ match: false }), "");
   assert.equal(sourceReply(r, undefined, today), "");
   assert.equal(sourceReply(r, "untrusted", today), "");
+});
+
+test("no independent review is inferred from legacy documents, missing fields or a self-check", () => {
+  const entry = { evidence: "RTI reply", document_date: "2026-01-10", reference: "ref",
+    author: 1, actor: 2, source_checked: true };
+  const proof = { issuer: "Division", page_ref: "1", excerpt: "Text", claim_type: "Survey",
+    reviewer: 3, reviewed_at: "2026-12-30T10:00:00Z" };
+  assert.equal(readyForReview(entry), false);
+  assert.ok(independentlyReviewed({ ...entry, proof }));
+  for (const key of ["issuer", "page_ref", "excerpt", "claim_type", "reviewed_at"])
+    assert.equal(independentlyReviewed({ ...entry, proof: { ...proof, [key]: "" } }), false);
+  for (const reviewer of [null, 1, 2])
+    assert.equal(independentlyReviewed({ ...entry, proof: { ...proof, reviewer } }), false);
+  assert.equal(independentlyReviewed({ ...entry, proof, source_checked: false }), false);
 });

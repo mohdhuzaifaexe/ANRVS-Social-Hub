@@ -32,3 +32,16 @@ export function followLabel(day: string, today: string) {
   if (day < today) return "Overdue";
   return "Upcoming";
 }
+
+// The editor's document check and a second person's review are different facts.
+export function readyForReview(e: Entry) {
+  const p = e.proof;
+  return !!(e.evidence !== "None" && e.source_checked && e.document_date &&
+    (e.reference || e.source) && p?.issuer && p.page_ref && p.excerpt && p.claim_type);
+}
+
+export function independentlyReviewed(e: Entry) {
+  const p = e.proof;
+  return !!(readyForReview(e) && e.actor && p?.reviewer && p.reviewed_at &&
+    p.reviewer !== e.actor && p.reviewer !== e.author);
+}

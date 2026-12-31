@@ -113,6 +113,8 @@ test(
           title: "Local title",
           status: "Following up",
           notes: "Keep this internal note",
+          proof: { issuer:"Division",page_ref:"Section A",excerpt:"Source text",claim_type:"Other",
+            original_post:"",correction_url:"",resolution_proof:"",issue_owner:initial.me.id },
           source: "https://example.org/manual",
           evidence: "RTI reply",
           reference: "Manual",
@@ -121,6 +123,8 @@ test(
           follow_up: "2029-02-01",
         };
         await call(admin, edit);
+        await call(reviewer, {action:"reviewSource",topic:record.topic,station:record.station,
+          revision:2,confirm:true});
         await call(admin, write(corrected, stale, [1]), 409);
         await call(admin, undo(imported.batch), 409);
         assert.ok((await call(admin)).log.some((r) => r.tracker?.id === unique + "a"));
@@ -137,6 +141,9 @@ test(
         const [v3, v2] = await versions();
         assert.equal(v3.tracker.url, "https://example.org/2");
         assert.equal(v3.notes, edit.notes);
+        assert.equal(v2.proof.reviewer, (await call(reviewer)).me.id);
+        assert.equal(v3.proof.issue_owner, initial.me.id);
+        assert.equal(v3.proof.reviewer, null);
         assert.equal(v3.follow_up, edit.follow_up);
         assert.equal(v3.source, edit.source);
         assert.equal(v3.source_checked, false);
@@ -149,6 +156,8 @@ test(
           [4, 3, 2, 1],
         );
         assert.equal(restored[0].title, edit.title);
+        assert.equal(restored[0].proof.excerpt, edit.proof.excerpt);
+        assert.equal(restored[0].proof.reviewed_at, null);
         assert.equal(restored[0].source_checked, false);
         assert.equal((await preview(csv)).rows[1].status, "Duplicate");
         const single = file(row("z"));
@@ -178,6 +187,63 @@ test(
         assert.ok(!(await call(admin)).log.some((r) => r.topic === added.topic));
       },
     );
+    await t.test("station proof is revision-bound and independent of an editor's source check", async () => {
+      const owner = (await call(creator)).me.id;
+      const rv = (await call(reviewer)).me.id;
+      const readOnly = (await call(viewer)).me.id;
+      const proof = {
+        issuer: "Example division", page_ref: "Page 3", excerpt: "प्लेटफॉर्म पर रोशनी की व्यवस्था की गई।",
+        claim_type: "Railway response", issue_owner: owner,
+        original_post: "https://example.org/post", correction_url: "https://example.org/correction",
+        resolution_proof: "https://example.org/proof",
+      };
+      const add = {
+        action: "addTopic", station: "Tanda", kind: "Issue", status: "Resolved",
+        title: "Lighting", notes: "Internal", source: "", reference: "R/1",
+        document_date: "2020-02-01", evidence: "RTI reply", source_checked: true, proof,
+      };
+      const initial = await call(admin);
+      assert.equal(initial.proofReady, true);
+      for (const invalid of [
+        {issue_owner:readOnly},{issue_owner:9999999},{correction_url:""},
+        {correction_url:proof.original_post},{original_post:"javascript:bad"},
+        {resolution_proof:"http://example.org"},{resolution_proof:"https://u:p@example.org"},
+        {claim_type:"Auto approved"},{reviewer:rv},{reviewed_at:"2026-01-01"},
+      ]) await call(admin,{...add,proof:{...proof,...invalid}},400);
+      await call(admin,{...add,status:"Reported"},400);
+      await call(admin,{...add,kind:"Project",status:"Sanctioned",
+        proof:{...proof,claim_type:"Survey",issue_owner:null,resolution_proof:""}},400);
+      assert.deepEqual((await call(admin)).log,initial.log);
+      const {topic}=await call(admin,add);
+      const read=async()=>(await call(admin)).log.filter(e=>e.topic===topic).sort((a,b)=>b.revision-a.revision);
+      const request={action:"reviewSource",topic,station:add.station,revision:1,confirm:true};
+      for(const cookie of [admin,creator,viewer])await call(cookie,request,403);
+      await call(reviewer,{...request,confirm:false},400);
+      await call(reviewer,{...request,station:"Malipur"},409);
+      await call(reviewer,{...request,reviewer:owner},400);
+      const attempts=await Promise.all([1,2].map(()=>fetch(base+"/api/hub",{
+        method:"POST",headers:{origin:base,"content-type":"application/json",cookie:reviewer},body:JSON.stringify(request),
+      })));
+      assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+      const [first]=await read();
+      assert.equal(first.proof.reviewer,rv);
+      assert.ok(Date.parse(first.proof.reviewed_at)>=Date.parse(first.updated));
+      assert.equal(first.proof.excerpt,proof.excerpt);
+      const edit={...add,action:"editTopic",topic,revision:1};
+      await call(admin,{...edit,proof:undefined},409);
+      await call(reviewer,edit);
+      await call(reviewer,request,409);
+      await call(reviewer,{...request,revision:2},403);
+      await call(admin,{...request,revision:2},403);
+      await call(admin,{...edit,revision:2,proof:{...proof,page_ref:""}});
+      await call(reviewer,{...request,revision:3},409);
+      const [third,second,old]=await read();
+      assert.equal(third.proof.reviewed_at,null);
+      assert.equal(second.proof.reviewer,null);
+      assert.equal(old.proof.reviewer,rv);
+      assert.equal(third.proof.resolution_proof,proof.resolution_proof);
+      assert.deepEqual((await call(admin)).items,initial.items);
+    });
     const retention = (cookie, days="30") => fetch(base+"/api/hub?retentionDays="+days, {headers:{cookie}});
     await t.test("retention is an admin-only, aggregate, uncached dry run", async () => {
       assert.equal((await retention("")).status,401);

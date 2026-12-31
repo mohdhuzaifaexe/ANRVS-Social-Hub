@@ -269,3 +269,15 @@ CREATE TABLE IF NOT EXISTS tracker_batches (
   created_at timestamptz NOT NULL DEFAULT now(), entries jsonb NOT NULL,
   rolled_back_at timestamptz, rolled_back_by integer REFERENCES members
 );
+
+-- ANRVS-034A. Existing revisions have no inferred owner, proof or review.
+CREATE TABLE IF NOT EXISTS station_proof (
+  topic text NOT NULL, revision integer NOT NULL,
+  issuer text NOT NULL, page_ref text NOT NULL, excerpt text NOT NULL, claim_type text NOT NULL,
+  issue_owner integer REFERENCES members, original_post text NOT NULL, correction_url text NOT NULL,
+  resolution_proof text NOT NULL, reviewer integer REFERENCES members, reviewed_at timestamptz,
+  PRIMARY KEY (topic,revision),
+  FOREIGN KEY (topic,revision) REFERENCES station_log(topic,revision),
+  CHECK ((reviewer IS NULL) = (reviewed_at IS NULL)),
+  CHECK ((original_post = '') = (correction_url = ''))
+);

@@ -156,7 +156,18 @@ export const stages = {
 } as const;
 export const kinds = ["Issue", "Demand", "Project"] as const;
 export const evidenceTypes = ["None", "RTI reply", "Official notice"] as const;
+export const claimTypes = [
+  "Petition", "Field report", "Survey", "Project sanction", "Tender", "Work order",
+  "Operating notice", "Railway response", "Other",
+] as const;
+export type StationProof = {
+  issuer: string; page_ref: string; excerpt: string; claim_type: typeof claimTypes[number] | "";
+  issue_owner: number | null; original_post: string; correction_url: string; resolution_proof: string;
+  reviewer: number | null; reviewed_at: string | null;
+};
 export type Entry = {
+  actor?: number;
+  proof?: StationProof | null;
   tracker?: { system: string; batch: string; operation: string; id: string; code: string; date: string; url: string; updated: string } | null;
   topic: string;
   revision: number;
@@ -206,6 +217,7 @@ export type FacebookPost = {
   shares: number | null;
 };
 export type Desk = {
+  proofReady?: boolean;
   preview?: boolean;
   replyAssistance?: "off" | "sample" | "ollama";
   unreadComments: number;

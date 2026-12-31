@@ -298,6 +298,16 @@ async function append(c: PoolClient, actor: number, batch: string, change: Chang
       [topic, undo ? revision + 1 : revision, actor, undo ? null : data.title, meta, source],
     );
     if (written.rowCount !== 1) throw conflict();
+    // Preserve local details, but never carry a second person's review to a new revision.
+    if ((await c.query("SELECT to_regclass('public.station_proof') AS proof")).rows[0].proof) {
+      await c.query(
+        `INSERT INTO station_proof(topic,revision,issuer,page_ref,excerpt,claim_type,issue_owner,
+          original_post,correction_url,resolution_proof)
+         SELECT topic,$2,issuer,page_ref,excerpt,claim_type,issue_owner,
+          original_post,correction_url,resolution_proof FROM station_proof
+         WHERE topic=$1 AND revision=$3`, [topic, undo ? revision + 1 : revision, source],
+      );
+    }
   }
   if (!before && !undo) {
     await c.query(
