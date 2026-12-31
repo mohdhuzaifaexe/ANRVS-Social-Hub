@@ -219,7 +219,7 @@ export function Preview({
           )}
         </div>
       </div>
-      {d.kind === "Post" ? (
+      {d.kind === "Post" || d.platform === "X" ? (
         <CaptionHint
           platform={d.platform}
           body={d.body}

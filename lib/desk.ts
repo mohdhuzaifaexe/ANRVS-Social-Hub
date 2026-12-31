@@ -377,7 +377,16 @@ export function estimateX(text: string) {
   const normalized = text
     .trim()
     .normalize("NFC")
-    .replace(/https?:\/\/[^\s]+/giu, "a".repeat(23));
+    .replace(/https?:\/\/[^\s]+/giu, (candidate) => {
+      // Keep sentence punctuation outside a shortened URL, including Hindi danda.
+      const suffix = candidate.match(/[.,!?;:।॥…]+$/u)?.[0] ?? "";
+      const link = candidate.slice(0, candidate.length - suffix.length);
+      try {
+        return new URL(link).hostname ? "a".repeat(23) + suffix : candidate;
+      } catch {
+        return candidate;
+      }
+    });
   let weight = 0;
   for (const { segment } of new Intl.Segmenter("en", {
     granularity: "grapheme",
@@ -398,4 +407,12 @@ export function estimateX(text: string) {
     }
   }
   return weight;
+}
+
+// Local validation only. Never visit pasted URLs or retain tracking parameters.
+export function xPostLink(value: string) {
+  const match = /^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/([a-z0-9_]{1,15}|i\/web)\/status\/([1-9][0-9]{0,18})(?:\/(?:photo|video)\/[1-4])?\/?(?:[?#][^\s]*)?$/i.exec(value.trim());
+  if (!match) return null;
+  const [, handle, id] = match;
+  return { id, url: "https://x.com/" + handle + "/status/" + id };
 }

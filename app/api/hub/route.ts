@@ -1,3 +1,4 @@
+import { XError, xAccount } from "../../../lib/x-account";
 import { instagram } from "../../../lib/instagram-store";
 import { InstagramError } from "../../../lib/instagram";
 import { sessionOptions } from "../../../lib/session.mjs";
@@ -35,6 +36,7 @@ import {
   matches,
 } from "../../../lib/password.mjs";
 import {
+  xPostLink,
   canAdapt,
   canReopenPost,
   canReopenFacebookReply,
@@ -210,6 +212,7 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     await c?.query("ROLLBACK").catch(() => {});
     if (
       e instanceof Problem ||
+      e instanceof XError ||
       e instanceof InstagramError ||
       e instanceof MediaError ||
       e instanceof PageError
@@ -295,6 +298,12 @@ const dummySecret = random() + "." + "0".repeat(128);
 const clearLimit = (c: PoolClient, bucket: string) =>
   c.query("DELETE FROM auth_limits WHERE bucket=$1", [bucket]);
 
+function xRequest(req: NextRequest, c: PoolClient, me: Member, input?: Record<string, unknown>) {
+  if (!/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") || req.nextUrl.protocol !== "http:")
+    throw new Problem("Use the local 127.0.0.1 workspace for X.", 403);
+  return xAccount(c, me, digest(req.cookies.get("hub_session")?.value || ""), () => current(req,c), input);
+}
+
 function instagramRequest(req: NextRequest, c: PoolClient, me: Member, input?: Record<string, unknown>) {
   if (!/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") || req.nextUrl.protocol !== "http:")
     throw new Problem("Use the local 127.0.0.1 workspace for Instagram.", 403);
@@ -305,6 +314,7 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
+    if (req.nextUrl.searchParams.has("xAccount")) return json(await xRequest(req,c,me));
     if (req.nextUrl.searchParams.has("instagram"))
       return json(await instagramRequest(req,c,me));
     const days = req.nextUrl.searchParams.getAll("retentionDays");
@@ -664,6 +674,7 @@ export async function POST(req: NextRequest) {
       return res;
     }
     const me = await current(req, c);
+    if (action.startsWith("x")) return json(await xRequest(req,c,me,input));
     if (action.startsWith("instagram"))
       return json(await instagramRequest(req,c,me,input));
     if (action.startsWith("facebook")) {
@@ -1272,6 +1283,11 @@ export async function POST(req: NextRequest) {
       (reviewer || me.id === row.author)
     ) {
       link = url.parse(input.link);
+      if (row.platform === "X") {
+        const post = xPostLink(link);
+        if (!post) throw new Problem("Paste a public X post link, including /status/ and its numeric ID.");
+        link = post.url;
+      }
       const host = new URL(link).hostname;
       const domain =
         row.platform === "X" ? "x.com" : row.platform.toLowerCase() + ".com";

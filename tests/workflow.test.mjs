@@ -62,6 +62,20 @@ test(
       const result=await response.json();
       assert.deepEqual(Object.keys(result).sort(),["bytes","cutoff","history","images","invites","open","sessions","unresolved"]);
     });
+    await t.test("X defaults to manual mode and cannot be activated or used to publish by a client", async () => {
+      const status = cookie => fetch(base + "/api/hub?xAccount=1", { headers: { cookie } });
+      assert.equal((await status("")).status, 401);
+      for (const member of [reviewer, creator, viewer]) {
+        assert.equal((await status(member)).status, 403);
+        await call(member, { action: "xPreview", mode: "off", revision: 1 }, 403);
+      }
+      const response = await status(admin);
+      assert.match(response.headers.get("cache-control"), /no-store/);
+      assert.deepEqual(await response.json(), { mode: "off", revision: 1, pending: null, snapshot: null });
+      await call(admin, { action: "xPreview", mode: "off", revision: 1, acceptCost: true }, 403);
+      await call(admin, { action: "xPreview", mode: "live", revision: 1 }, 409);
+      await call(admin, { action: "xPublish", mode: "off", revision: 1 }, 400);
+    });
     await t.test("Instagram reads require admin access, stay off by default and never accept a publish action",async()=>{
       const status=(cookie)=>fetch(base+"/api/hub?instagram=1",{headers:{cookie}});
       assert.equal((await status("")).status,401);
@@ -584,12 +598,12 @@ test(
         assert.equal(moved.due, "2027-01-05T23:59");
         assert.equal(moved.state, "Approved");
         await call(creator, { ...unplan, revision: 6 }, 403);
-        await call(reviewer, {
-          action: "shared",
-          id,
-          revision: 6,
-          link: "https://x.com/example/status/1",
-        });
+        const receipt = { action: "shared", id, revision: 6, link: "https://twitter.com/example/status/1?s=20" };
+        await call(reviewer, { ...receipt, link: "https://x.com/example" }, 400);
+        await call(reviewer, { ...receipt, revision: 5 }, 409);
+        await call(reviewer, receipt);
+        await call(reviewer, receipt, 409);
+        assert.equal((await getItem()).permalink, "https://x.com/example/status/1");
         const shared = await getItem();
         assert.equal(shared.state, "Shared");
         assert.equal(shared.campaign, c.id);

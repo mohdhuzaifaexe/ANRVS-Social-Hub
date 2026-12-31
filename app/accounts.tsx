@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Unlink,
 } from "lucide-react";
+import { XPanel } from "./x-panel";
 import { Instagram } from "./instagram";
 import { FacebookFeed } from "./facebook-feed";
 import type { Desk, Item, Draft } from "../lib/desk";
@@ -108,6 +109,7 @@ export function Accounts({
   }
   return (
     <div className="accounts-grid">
+      <XPanel desk={desk} compose={compose} open={open} busy={disabled || step !== "idle"} />
       <Instagram desk={desk} open={open} busy={disabled || step !== "idle"} />
       <section className="panel facebook">
         <div className="account-header">
@@ -418,14 +420,6 @@ export function Accounts({
             Local admins can publish approved posts and replies after confirmation. Reconnecting or disconnecting cancels pending Facebook schedules. Calendar reminders stay in place.
           </span>
         </div>
-      </section>
-      <section className="panel account-other">
-        <h2>Other platforms</h2>
-        <div>
-          <b>X</b>
-          <small>Manual</small>
-        </div>
-        <p>Prepare drafts, plan posts and track shared links in the Hub.</p>
       </section>
       {linked && (
         <FacebookFeed

@@ -41,7 +41,7 @@ export function CaptionHint({
           ? "X estimate · " +
             weight +
             " / 280" +
-            (over ? " · Check length in X before sharing." : "")
+            (over ? " · Above the standard estimate. Check your limit in X." : " · Confirm your limit in X.")
           : Array.from(body.trim()).length.toLocaleString("en-IN") +
             " characters"}
     </small>

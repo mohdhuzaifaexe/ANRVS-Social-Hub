@@ -1607,8 +1607,9 @@ export default function Home() {
                               type="url"
                               required
                               name="link"
-                              placeholder="https://"
+                              placeholder={item.platform === "X" ? "https://x.com/handle/status/123" : "https://"}
                             />
+                            {item.platform === "X" && <small>Verify the account and live post in X. Tracking parameters will be removed.</small>}
                           </label>
                           <button disabled={busy}>Record shared link</button>
                         </form>

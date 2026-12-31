@@ -239,3 +239,13 @@ CREATE TABLE IF NOT EXISTS instagram_connection (
   CHECK ((snapshot IS NULL) = (secret IS NULL))
 );
 INSERT INTO instagram_connection(slot) VALUES (1) ON CONFLICT DO NOTHING;
+
+-- ANRVS-032. X never shares credentials, snapshots or delivery jobs with other platforms.
+CREATE TABLE IF NOT EXISTS x_connection (
+  slot integer PRIMARY KEY CHECK(slot=1),
+  revision integer NOT NULL DEFAULT 1,
+  pending jsonb, snapshot jsonb, secret bytea,
+  CHECK ((snapshot IS NULL) = (secret IS NULL)),
+  CHECK (pending IS NULL OR snapshot IS NULL)
+);
+INSERT INTO x_connection(slot) VALUES (1) ON CONFLICT DO NOTHING;
