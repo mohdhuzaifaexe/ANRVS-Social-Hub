@@ -151,3 +151,152 @@
 .ci b.ci-concern {
   font-size: 13px;
 }
+
+.br-toolbar,
+.br-head,
+.br-footer,
+.br-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  gap: 12px;
+  background: var(--quiet);
+  border-radius: 10px;
+}
+.br-toolbar > div:first-child,
+.br-head > div {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 4px;
+}
+.br-select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.br-select input {
+  accent-color: var(--cta);
+  margin: 0;
+}
+.ci .fb-comment.br-picked {
+  border-color: var(--green);
+  box-shadow: inset 3px 0 var(--green);
+}
+.br-selected {
+  position: sticky;
+  bottom: 8px;
+  z-index: 2;
+  border: 1px solid var(--green);
+  background: var(--paper);
+  box-shadow: 0 6px 24px #0b33431f;
+}
+.br-dialog {
+  width: min(760px, 96vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  margin: auto;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  box-shadow: 0 15px 70px #00152855;
+  overflow: hidden;
+}
+.br-dialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.br-dialog::backdrop {
+  background: #061b328a;
+  backdrop-filter: blur(3px);
+}
+.br-head,
+.br-footer {
+  border-radius: 0;
+  padding: 16px 22px;
+}
+.br-head h2 {
+  font-size: 21px;
+}
+.br-head button {
+  padding: 8px;
+  min-height: 34px;
+}
+.br-footer {
+  gap: 8px;
+}
+.br-footer .ci-actions {
+  margin-left: auto;
+}
+.br-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-inline: 22px;
+}
+.br-entry {
+  display: grid;
+  gap: 9px;
+  padding: 18px 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.br-entry + .br-entry {
+  border-top: 2px solid var(--line);
+}
+.br-entry blockquote {
+  margin: 0;
+  padding: 10px 13px;
+  white-space: pre-wrap;
+  background: var(--quiet);
+  border-left: 3px solid var(--accent);
+  line-height: 1.6;
+  max-height: 9em;
+  overflow: auto;
+}
+.br-entry textarea {
+  min-height: 94px;
+  line-height: 1.65;
+}
+.br-entry .br-select {
+  color: var(--green);
+}
+@media (max-width: 600px) {
+  .br-head,
+  .br-toolbar,
+  .br-footer,
+  .br-selected {
+    padding: 10px;
+    gap: 7px;
+  }
+  .br-head h2 {
+    font-size: 18px;
+  }
+  .br-scroll {
+    padding-inline: 12px;
+  }
+  .br-dialog small,
+  .br-selected,
+  .br-dialog button {
+    font-size: 12px;
+  }
+  .br-footer .ci-actions {
+    margin: 0;
+  }
+  .br-selected {
+    bottom: 3px;
+  }
+}
+@media (max-height: 520px) {
+  .br-dialog[open] {
+    display: block;
+    overflow: auto;
+  }
+  .br-scroll {
+    overflow: visible;
+  }
+}

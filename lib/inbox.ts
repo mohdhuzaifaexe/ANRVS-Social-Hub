@@ -1,4 +1,4 @@
-import type { CommentThread, Desk, FacebookPost } from "./desk";
+import type { Item, CommentThread, Desk, FacebookPost } from "./desk";
 import type { PostLabel, attribution } from "./analytics";
 import type { analyzeComment } from "./assistant";
 
@@ -258,4 +258,115 @@ export function orderRows(rows: InboxRow[], order: string) {
       (a, b) =>
         rank(a) - rank(b) || a.comment.created.localeCompare(b.comment.created),
     );
+}
+
+export const batchLimit = 10;
+export const batchBodyLimit = 1200;
+
+// Batch preparation never creates follow-ups. The single-thread flow remains
+// available for uncertain, sensitive or previously answered comments.
+export function batchEligible(comment: InboxRow["comment"], now: number) {
+  const check = comment.replyCheck;
+  if (!check || check.found !== false || check.complete !== true) return false;
+  const age = now - Date.parse(check.checked);
+  return (
+    age >= 0 &&
+    age < DAY &&
+    !!comment.text.trim() &&
+    !comment.hidden &&
+    !comment.truncated &&
+    !spam(comment.text)
+  );
+}
+
+export function selectable(row: InboxRow, now: number) {
+  return (
+    row.pending &&
+    !row.item &&
+    !row.analysis.sensitive &&
+    batchEligible(row.comment, now)
+  );
+}
+
+export function batchSelection(
+  rows: InboxRow[],
+  selected: string[],
+  now: number,
+) {
+  const keys = new Set(selected);
+  for (const row of rows) {
+    if (keys.size >= batchLimit) break;
+    if (selectable(row, now)) keys.add(row.key);
+  }
+  return [...keys];
+}
+
+export function privateReply(text: string) {
+  return /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
+    text,
+  );
+}
+
+export function batchSuggestion(row: InboxRow) {
+  const { analysis, comment } = row;
+  const text = comment.text.trim();
+  if (analysis.sensitive || comment.hidden || comment.truncated || spam(text))
+    return "";
+  // Only use phrases from a fixed vocabulary. Never quote a name, promise
+  // service or copy an unverified claim from a comment into a suggestion.
+  if (
+    analysis.intent === "Feedback" &&
+    !analysis.evidence &&
+    !analysis.question
+  ) {
+    if (
+      /^(?:बहुत (?:अच्छा|बढ़िया)|शानदार|अति उत्तम|बहुत खूब|very nice|excellent|great work|good work|nice|bahut badhiya|बहुत सुंदर)[.!।\s🙏👍]*$/iu.test(
+        text,
+      )
+    )
+      return "आपके प्रोत्साहन के लिए बहुत धन्यवाद। 🙏";
+    if (
+      /टांडा|टाण्डा|टाँडा|\btanda\b/iu.test(text) &&
+      /बस्ती|\bbasti\b/iu.test(text) &&
+      /जोड़|लाइन|संपर्क|\b(?:line|connect|jod)\b/iu.test(text) &&
+      !/नहीं|विरोध|\b(?:no|not|nahi|nhi)\b/iu.test(text)
+    )
+      return "टांडा–बस्ती रेल संपर्क पर अपनी बात रखने के लिए धन्यवाद। इस मार्ग से आपकी किस रोज़ाना की यात्रा में सबसे ज़्यादा सुविधा होगी?";
+    if (
+      /(?:आरओ|पेयजल|पानी|\b(?:ro|paani|pani)\b)/iu.test(text) &&
+      /लगव|लगाय|लगा[एई]|चाहि|\b(?:lagwa\w*|laga\w*|chahiye)\b/iu.test(text) &&
+      !/नहीं|\b(?:nahi|nhi)\b/iu.test(text)
+    )
+      return "पेयजल की सुविधा का सुझाव देने के लिए धन्यवाद। कृपया स्टेशन और प्लेटफॉर्म बताएं जहाँ इसकी सबसे ज़्यादा ज़रूरत है।";
+  }
+  return analysis.reply.replace("टिकट या पीएनआर", "टिकट की निजी जानकारी");
+}
+
+export function replyWarnings(
+  bodies: string[],
+  items: Pick<Item, "kind" | "platform" | "body">[],
+) {
+  const normalize = (body: string) =>
+    body
+      .normalize("NFC")
+      .toLowerCase()
+      .replace(/[\p{P}\s]+/gu, " ")
+      .trim();
+  const existing = new Set(
+    items
+      .filter((i) => i.kind === "Reply" && i.platform === "Facebook")
+      .map((i) => normalize(i.body)),
+  );
+  const keys = bodies.map(normalize);
+  return keys.map((key, i) => {
+    if (!key) return "";
+    const other = keys.findIndex((k, j) => k === key && j !== i);
+    if (other >= 0)
+      return (
+        "Same wording as reply " + (other + 1) + ". Check each conversation."
+      );
+    return existing.has(key)
+      ? "This wording already appears in another Facebook reply in the Hub."
+      : "";
+  });
 }

@@ -385,3 +385,15 @@ Apply after ANRVS-020. Existing Page access, team roles and scheduled jobs are u
 5. **Priority** highlights pending questions and complaints, excluding potential spam and hidden contact details. **Priority first** shows the oldest of those first. **24h+** measures time since the comment was posted. **Repeat text** flags similar wording of at least 12 normalized characters on the same post. It does not identify an author, merge comments or count a reply for another person.
 
 The assistant recognizes more Hindi and Hinglish reports about lifts, coach displays, toilets, lighting and ticket machines. Review the suggested reply and check the facts before submitting a draft for approval.
+
+## Preparing several Facebook replies (ANRVS-022)
+
+Apply after ANRVS-021. No new database schema, dependencies or Facebook permissions are required. Stop the Hub before applying the patch. Existing scheduled jobs remain active when you restart.
+
+1. In **Comments**, a local admin can refresh comments and run **Check Page replies**. Choose **No reply found**. Local admins, reviewers and creators can prepare drafts for comments with a complete negative check less than 24 hours old. A check only covers visible replies. Review the original thread before sending anything.
+2. Select individual comments or use **Select next** to add up to 10 in the current filter and sort order. An existing linked reply, a Page match, an incomplete or expired check, hidden or shortened text, an empty comment or suspected spam makes a comment ineligible. Use **Open thread** to handle exceptions. Selections can span filters. The selection bar reports any rows outside the current view.
+3. **Preview drafts** shows each original comment, a link to the thread and an editable Hindi suggestion generated locally. Choose a station when there is no single match. Check any assignment, possible repeated wording and source warnings. Each reply can contain up to 1,200 characters. Keep personal contact and booking details out. Removing an entry only excludes it from this preview.
+4. Choose **Save drafts** to continue editing later under **Replies**. Alternatively, check each reply and station, then choose **Send for review**. Editing either field resets that entry's check. Each reply gets a separate record in the review queue and must be approved individually by someone else. Saving makes you the writer and leaves any team assignment unchanged.
+5. Both options are local. They never publish, schedule or approve replies. The existing admin confirmation and duplicate checks still apply to each public send. Repeated wording is a warning because different people can ask the same question.
+
+The Hub checks the connected Page, saved thread, reply check, assignment version and existing drafts again in one database transaction. If one entry is stale or invalid, the batch is rolled back. Refresh after an interrupted request and check **Replies** before trying again. Unsaved previews are held only in the open editor.

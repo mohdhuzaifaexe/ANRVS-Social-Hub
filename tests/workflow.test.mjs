@@ -94,6 +94,21 @@ test(
       await call(creator, { action: "create", draft: { ...linked, kind:"Post" } }, 400);
       await call(viewer, { action: "create", draft: linked }, 403);
     });
+    await t.test("batch replies reject readers, unverified targets and forged publishing states",async()=>{
+      const cmd={action:"facebookDraftBatch",pageId:"1",revision:1,target:"Draft"};
+      const stamp="2026-12-30T03:00:00.000Z";
+      const row={key:"1:1_2:2_3",synced:stamp,checked:stamp,assignmentVersion:0,body:"Test",reviewed:false,station:"Tanda"};
+      const batch={...cmd,entries:[row]};
+      await call(viewer,batch,403);
+      await call(creator,batch,409);
+      await call(creator,{...batch,target:"In review"},400);
+      await call(creator,{...batch,target:"Approved"},400);
+      await call(admin,{...batch,target:"Shared"},400);
+      await call(admin,{...cmd,entries:[row,row]},400);
+      await call(admin,{...cmd,entries:[{...row,incoming:"injected"}]},400);
+      await call(admin,{...cmd,entries:[{...row,body:"x".repeat(1201)}]},400);
+      await call(admin,{...cmd,entries:[]},400);
+    });
     await t.test("the post author can withdraw approval, with fresh review required", async () => {
       const { id } = await call(creator, {
         action: "create",

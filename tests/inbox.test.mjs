@@ -10,6 +10,12 @@ import {
   orderRows,
   checkState,
   replyBatches,
+  batchEligible,
+  batchSelection,
+  batchSuggestion,
+  privateReply,
+  replyWarnings,
+  selectable,
 } from "../lib/inbox.ts";
 import { manageInbox, inboxSnapshot } from "../lib/facebook.ts";
 
@@ -319,4 +325,130 @@ test("same words only warn on the same post, and do not merge or mark answered",
   assert.ok(repeated.every((r) => r.pending));
   data.threads["88_1"].comments[2].hidden = true;
   assert.ok(!rows().some((r) => r.repeat));
+});
+
+const now22 = Date.parse("2026-12-31T05:00:00Z");
+function candidate(text = "पानी की समस्या है") {
+  const row = setup().rows()[0];
+  return {
+    ...row,
+    analysis: analyzeComment(text),
+    comment: {
+      ...row.comment,
+      text,
+      hidden: false,
+      truncated: false,
+      replyCheck: {
+        found: false,
+        complete: true,
+        checked: new Date(now22).toISOString(),
+      },
+    },
+  };
+}
+test("batch selection needs a fresh complete negative Page check and no linked item", () => {
+  const row = candidate();
+  assert.ok(selectable(row, now22));
+  assert.ok(!selectable({ ...row, item: { state: "Draft" } }, now22));
+  assert.ok(!selectable({ ...row, pending: false }, now22));
+  assert.ok(!selectable(row, now22 + 86400000));
+  assert.ok(!selectable(row, now22 - 1));
+  for (const change of [
+    { complete: false },
+    { found: true },
+    { checked: "bad" },
+  ]) {
+    assert.ok(
+      !batchEligible(
+        {
+          ...row.comment,
+          replyCheck: { ...row.comment.replyCheck, ...change },
+        },
+        now22,
+      ),
+    );
+  }
+  assert.ok(!batchEligible({ ...row.comment, replyCheck: undefined }, now22));
+});
+test("batch eligibility excludes private, shortened, blank and suspicious comments", () => {
+  for (const text of [
+    "   ",
+    "free money",
+    "https://wa.me/test",
+    "PNR 1234567890",
+    "1234567890",
+    "a@example.org",
+  ]) {
+    assert.equal(selectable(candidate(text), now22), false, text);
+  }
+  for (const flag of ["hidden", "truncated"]) {
+    const row = candidate();
+    row.comment[flag] = true;
+    assert.ok(!selectable(row, now22));
+    assert.equal(batchSuggestion(row), "");
+  }
+});
+test("selection across filters stays unique and stops at ten in display order", () => {
+  const rows = Array.from({ length: 14 }, (_, i) => ({
+    ...candidate(),
+    key: "c" + i,
+  }));
+  rows[0].item = {};
+  const ids = batchSelection(rows, ["old", "c2"], now22);
+  assert.deepEqual(ids, [
+    "old",
+    "c2",
+    "c1",
+    "c3",
+    "c4",
+    "c5",
+    "c6",
+    "c7",
+    "c8",
+    "c9",
+  ]);
+  assert.deepEqual(batchSelection(rows, ids, now22), ids);
+  assert.deepEqual(batchSelection([], [], now22), []);
+});
+test("reply suggestions use comment context and avoid identifiers or promises", () => {
+  for (const [input, expected] of [
+    ["Great work!", /धन्यवाद/],
+    ["Malipur par RO lagwaya jaye", /पेयजल/],
+    ["टांडा बस्ती लाइन को जोड़ने की मांग है", /टांडा–बस्ती/],
+    ["coach indicator kaam nhi kar raha", /कोच इंडिकेटर/],
+    ["12345 ka halt chahiye", /ठहराव/],
+    ["Akbarpur lift band h", /लिफ्ट/],
+  ]) {
+    const body = batchSuggestion(candidate(input));
+    assert.match(body, expected);
+    assert.doesNotMatch(body, /12345|मंज़ूरी मिल गई|कल से/);
+    assert.ok(!privateReply(body));
+  }
+  assert.equal(batchSuggestion(candidate("PNR 9876543210")), "");
+});
+test("duplicate wording is advisory and includes only Facebook replies", () => {
+  const item = { kind: "Reply", platform: "Facebook", body: "आभार!" };
+  const warnings = replyWarnings(
+    ["Thank you!", "thank   you", "आभार।", "धन्यवाद", ""],
+    [
+      item,
+      { ...item, body: "धन्यवाद", kind: "Post" },
+      { ...item, body: "धन्यवाद", platform: "X" },
+    ],
+  );
+  assert.match(warnings[0], /reply 2/);
+  assert.match(warnings[1], /reply 1/);
+  assert.match(warnings[2], /Hub/);
+  assert.deepEqual(warnings.slice(3), ["", ""]);
+});
+test("private details cannot be included in a batch reply", () => {
+  for (const text of [
+    "९८७६५ ४३२१०",
+    "a@example.com",
+    "PNR",
+    "पीएनआर",
+    "987-654-3210",
+  ])
+    assert.ok(privateReply(text));
+  assert.ok(!privateReply("कृपया ट्रेन 12591 की दिशा बताएं।"));
 });

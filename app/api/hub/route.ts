@@ -12,6 +12,7 @@ import {
   checkComment,
   PageError,
 } from "../../../lib/facebook";
+import {batchEligible, batchLimit, batchBodyLimit, privateReply} from "../../../lib/inbox";
 import { z } from "zod";
 import {
   assetId,
@@ -39,6 +40,7 @@ import {
   isBuiltInStation,
   stations,
   type Member,
+  type CommentThread,
 } from "../../../lib/desk";
 
 export const runtime = "nodejs";
@@ -400,6 +402,116 @@ export async function GET(req: NextRequest) {
     });
   });
 }
+// Runs inside db()'s transaction. Keep the same snapshot while validating and
+// saving every row. A concurrent single draft is caught by the unique index.
+const batchInput = z
+  .object({
+    action: z.literal("facebookDraftBatch"),
+    pageId: z.string().regex(/^\d{1,32}$/),
+    revision: integer,
+    target: z.enum(["Draft", "In review"]),
+    entries: z
+      .array(
+        z
+          .object({
+            key: draft.shape.facebook_comment.unwrap().unwrap(),
+            station: draft.shape.station,
+            synced: z.iso.datetime(),
+            checked: z.iso.datetime(),
+            assignmentVersion: z.number().int().nonnegative(),
+            body: z.string().trim().min(1).max(batchBodyLimit),
+            reviewed: z.boolean(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(batchLimit),
+  })
+  .strict();
+
+async function draftBatch(c: PoolClient, me: Member, input: unknown) {
+  if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
+  const { pageId, revision, target, entries } = batchInput.parse(input);
+  const keys = entries.map((e) => e.key);
+  if (new Set(keys).size !== keys.length)
+    throw new Problem("Select each comment once.");
+  if (target === "In review" && entries.some((e) => !e.reviewed))
+    throw new Problem(
+      "Check the wording and station of each reply before review.",
+    );
+  const connection = await c.query(
+    "SELECT feed,comment_threads FROM facebook_connection WHERE slot=1 AND page_id=$1 AND revision=$2 FOR SHARE",
+    [pageId, revision],
+  );
+  if (!connection.rowCount)
+    throw new Problem("Page or feed changed. Refresh the inbox.", 409);
+  const { feed, comment_threads } = connection.rows[0] as {
+    feed: { id: string }[];
+    comment_threads: Record<string, CommentThread>;
+  };
+  const linked = await c.query(
+    "SELECT facebook_comment FROM items WHERE facebook_comment=ANY($1::text[])",
+    [keys],
+  );
+  if (linked.rowCount)
+    throw new Problem(
+      "A reply already exists. Refresh the inbox and open the saved reply.",
+      409,
+    );
+  const now = Date.now();
+  const titles = new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Kolkata",
+  });
+  const ids: number[] = [];
+  for (const [index, e] of entries.entries()) {
+    const [page, post, id] = e.key.split(":");
+    const thread = comment_threads[post];
+    const comment = thread?.comments.find((row) => row.id === id);
+    if (
+      page !== pageId ||
+      !feed.some((p) => p.id === post) ||
+      !comment ||
+      thread.synced !== e.synced ||
+      comment.replyCheck?.checked !== e.checked ||
+      (comment.assignmentVersion ?? 0) !== e.assignmentVersion ||
+      !batchEligible(comment, now) ||
+      privateReply(comment.text)
+    )
+      throw new Problem(
+        "Comment " +
+          (index + 1) +
+          " changed or needs a fresh Page reply check. No drafts saved.",
+        409,
+      );
+    if (privateReply(e.body) || e.body.includes("\0"))
+      throw new Problem(
+        "Remove private details or invalid characters from reply " +
+          (index + 1) +
+          ".",
+      );
+    await stationName(c, e.station);
+    const title =
+      "Facebook reply · " + titles.format(new Date(comment.created)) + " IST";
+    const row = await c.query(
+      `INSERT INTO items(kind,platform,station,title,category,body,incoming,author,facebook_comment,state)
+     VALUES('Reply','Facebook',$1,$2,'Feedback',$3,$4,$5,$6,$7) RETURNING id`,
+      [e.station, title, e.body, comment.text, me.id, e.key, target],
+    );
+    const item = row.rows[0].id;
+    ids.push(item);
+    await c.query("INSERT INTO events(actor,item,action) VALUES($1,$2,$3)", [
+      me.id,
+      item,
+      target === "Draft"
+        ? "drafted a Facebook reply"
+        : "drafted a Facebook reply and submitted it for review",
+    ]);
+  }
+  return json({ ids, state: target });
+}
+
 export async function POST(req: NextRequest) {
   if (
     req.headers.get("origin") !==
@@ -515,6 +627,7 @@ export async function POST(req: NextRequest) {
           "Use the local 127.0.0.1 workspace for Facebook setup.",
           403,
         );
+      if (action === "facebookDraftBatch") return draftBatch(c, me, input);
       if (action === "facebookInboxSeen" || action === "facebookAssignComment")
         return json(await manageInbox(c, me, input));
       if (

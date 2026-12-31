@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Inbox,
 } from "lucide-react";
+import { ReplyBatch } from "./reply-batch";
 import { FacebookInbox } from "./facebook-inbox";
 import { analyzeComment } from "../lib/assistant";
 import { attribution } from "../lib/analytics";
@@ -21,6 +22,9 @@ import {
 } from "../lib/desk";
 import {
   inboxRows,
+  batchLimit,
+  selectable,
+  batchSelection,
   checkState,
   replyBatches,
   orderRows,
@@ -77,6 +81,10 @@ export function Comments({
   const [station, locate] = useState("*");
   const [owner, assignFilter] = useState("*");
   const [post, pick] = useState("*");
+  const [picked, pickRows] = useState<string[]>([]);
+  const [preview, setPreview] = useState<InboxRow[]>();
+  const [batchNotice, notify] = useState("");
+  const canDraft = local && desk.me.role !== "Viewer";
   const [focus, thread] = useState<{ id: string; key: string }>();
   const [limit, more] = useState(15);
   const [working, work] = useState("");
@@ -147,6 +155,34 @@ export function Comments({
   const batches = replyBatches(scoped, mode, now);
   const total = batches.reduce((sum, b) => sum + b.commentIds.length, 0);
   const checking = working === "facebookCheckBatch";
+  const eligible = visible.filter((r) => selectable(r, now));
+  const selection = rows.filter(
+    (r) => picked.includes(r.key) && selectable(r, now),
+  );
+  const selectedKeys = selection.map((r) => r.key);
+  const nextSelection = batchSelection(visible, selectedKeys, now);
+  const hiddenCount = selection.filter(
+    (r) => !visible.slice(0, limit).includes(r),
+  ).length;
+  async function onSaved(count: number, target: string) {
+    setPreview(undefined);
+    pickRows([]);
+    work("savingReplies");
+    notify(
+      target === "Draft"
+        ? count + " saved in Replies as drafts."
+        : count + " sent to the review queue. Each needs separate approval.",
+    );
+    message("");
+    setError("");
+    try {
+      await reload();
+    } catch {
+      notify("Replies saved. Refresh the workspace to see them.");
+    } finally {
+      work("");
+    }
+  }
   const unread = rows.filter((r) => r.unread).length;
   const clear = () => {
     search("");
@@ -565,6 +601,53 @@ export function Comments({
         </div>
       </div>
       <section className="panel ci-list">
+        {canDraft && rows.length > 0 && (
+          <div className="br-toolbar">
+            <div>
+              <strong>Prepare replies · {eligible.length} eligible</strong>
+              <small>
+                Choose up to {batchLimit} comments with a recent “No reply
+                found” result. Existing drafts, hidden details, shortened text
+                and suspected spam are excluded.
+              </small>
+            </div>
+            <div className="ci-actions">
+              <button
+                disabled={locked || nextSelection.length === selection.length}
+                onClick={() => {
+                  pickRows(nextSelection);
+                  notify("");
+                }}
+              >
+                {nextSelection.length > selection.length
+                  ? "Select next " + (nextSelection.length - selection.length)
+                  : "Select comments"}
+              </button>
+              {selection.length > 0 && (
+                <button
+                  disabled={locked}
+                  className="primary"
+                  onClick={() => setPreview(selection)}
+                >
+                  Preview drafts ({selection.length})
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {batchNotice && (
+          <div className="ci-status" role="status">
+            {batchNotice} Nothing published.
+          </div>
+        )}
+        {preview && (
+          <ReplyBatch
+            desk={desk}
+            rows={preview}
+            close={() => setPreview(undefined)}
+            saved={onSaved}
+          />
+        )}
         <div className="ci-filters">
           <input
             disabled={checking}
@@ -692,9 +775,37 @@ export function Comments({
             stale: "Outdated check · Recheck",
           }[state];
           return (
-            <article key={key} className="fb-comment">
+            <article
+              key={key}
+              className={
+                "fb-comment" + (selectedKeys.includes(key) ? " br-picked" : "")
+              }
+            >
               <div className="fb-post-top">
                 <div className="ci-actions">
+                  {canDraft && selectable(r, now) && (
+                    <label className="br-select">
+                      <input
+                        type="checkbox"
+                        aria-label={"Select comment " + comment.id}
+                        checked={selectedKeys.includes(key)}
+                        disabled={
+                          locked ||
+                          (!selectedKeys.includes(key) &&
+                            selection.length >= batchLimit)
+                        }
+                        onChange={(e) => {
+                          pickRows(
+                            e.target.checked
+                              ? [...selectedKeys, key]
+                              : selectedKeys.filter((k) => k !== key),
+                          );
+                          notify("");
+                        }}
+                      />
+                      Select
+                    </label>
+                  )}
                   <span className={"tag " + (r.pending ? "t0" : "t4")}>
                     {r.pending
                       ? "Pending"
@@ -854,6 +965,26 @@ export function Comments({
           </button>
         )}
       </section>
+      {canDraft && selection.length > 0 && (
+        <div className="br-selected">
+          <strong>
+            {selection.length} selected
+            {hiddenCount ? " · " + hiddenCount + " outside current view" : ""}
+          </strong>
+          <div className="ci-actions">
+            <button disabled={locked} onClick={() => pickRows([])}>
+              Clear selection
+            </button>
+            <button
+              className="primary"
+              disabled={locked}
+              onClick={() => setPreview(selection)}
+            >
+              Review selected ({selection.length})
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
