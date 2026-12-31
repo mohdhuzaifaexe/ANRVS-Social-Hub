@@ -425,4 +425,11 @@ The Comments inbox still hides Page, linked profile and manually hidden comments
 1. Use **View comment** to inspect the original on Facebook. For your own comment, local admins can choose **Hide as mine**. Use **Own comments → Restore comment** to undo a manual hide.
 2. If you confirm someone else wrote it, select **Checked · not mine**. Choose **Checked by me** to work on those comments. Undo a mark with **Undo author check**. These personal checks can overlap both ID groups and never mark a comment read or answered.
 3. Counts in the author buttons follow search, station, teammate and post filters across all statuses. The selected author filter narrows metrics, Page reply checks and eligible drafts. Switching author filters removes selections outside that author group. Sync and Mark all as read keep their original scope. Open thread still shows the full visible thread.
-4. Personal checks last only while this Comments view is open. Leaving, reloading, a fresh sync of the post, assignment/visibility changes or a change to the linked profile can clear them. Nothing is stored in the database or sent to Facebook when you mark or undo a check. Drafts and approval rules are unchanged.
+
+### Saved author checks (ANRVS-026)
+
+Run START.cmd after the upgrade to apply the database update. Temporary marks from 025 cannot be recovered. New checks belong to your Hub account and survive refreshes, restarts, reassignment and a sync of the same unchanged comment. A check or undo makes no request to Facebook. The new table stores local member and Page, post and comment keys, a version, the check state and up to ten dated events. It stores no comment text, author identifiers from Facebook or tokens.
+
+- **Unchecked** includes comments without an active mark. **Recheck author** lists previously checked comments whose text or author ID availability changed on sync. Open the original again before checking. Hidden, shortened and empty messages cannot be checked.
+- **My author checks** shows your last ten events for that comment in IST. Undo removes the active mark and leaves the history. A stale mark in a batch preview blocks saving that batch until you refresh.
+- Checks and history expire when the comment leaves the cache or becomes an own comment, including a manual hide. Linking or unlinking a personal profile and disconnecting the Page clear the Page's checks. Failed syncs preserve the previous snapshot. Individual approval and publishing rules still apply.

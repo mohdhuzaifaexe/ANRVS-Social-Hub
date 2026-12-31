@@ -502,39 +502,36 @@ test("the ID filters distinguish missing and legacy IDs without claiming identit
     { ...comments[0], authorUnknown: false },
     { ...comments[1], authorUnknown: true },
   ];
-  const group = (view) => rows().filter((r) => authorMatches(r, view, new Map()));
+  const group = (view) => rows().filter((r) => authorMatches(r, view));
   assert.equal(group("All authors").length, 4);
   assert.equal(group("ID available").length, 1);
   assert.equal(group("ID missing").length, 3);
   assert.equal(group("Checked by me").length, 0);
   const r = group("ID available")[0];
-  const checked = new Map([[r.key, r.authorCheck]]);
+  r.review = { checked: true };
   for (const own of ["Page", "Profile", "Manual"]) {
     const hidden = { ...r, comment: { ...r.comment, own } };
-    for (const view of authorViews) assert.equal(authorMatches(hidden, view, checked), false);
+    for (const view of authorViews) assert.equal(authorMatches(hidden, view), false);
   }
 });
 
-test("a personal author check expires on sync, reassignment, profile or visibility change", () => {
+test("personal checks use the server snapshot and never transfer across posts", () => {
   const { data, rows } = setup();
   const thread = data.threads["88_1"];
-  thread.synced = "2026-12-30T19:00:00Z";
-  data.version = 1;
-  const original = rows().find((r) => r.comment.id === "0");
-  const checks = new Map([[original.key, original.authorCheck]]);
-  const active = () => rows().filter((r) => authorMatches(r, "Checked by me", checks));
+  data.reviews = { "88_1:0": { checked: true, version: 1, history: [{ action: "Checked" }] } };
+  const active = () => rows().filter((r) => authorMatches(r, "Checked by me"));
   assert.equal(active().length, 1);
-  data.threads["88_2"].comments = [{ ...original.comment }];
-  assert.equal(active().length, 1);
+  data.threads["88_2"].comments = [{ ...comments[0] }];
   thread.synced = "2026-12-30T19:05:00Z";
+  thread.comments[0] = { ...comments[0], assignmentVersion: 1 };
+  assert.equal(active().length, 1);
+  data.reviews["88_1:0"] = { checked: false, version: 2, history: [{ action: "Changed" }] };
   assert.equal(active().length, 0);
-  thread.synced = original.synced;
-  data.version++;
-  assert.equal(active().length, 0);
-  data.version--;
-  thread.comments[0] = { ...original.comment, assignmentVersion: 1 };
-  assert.equal(active().length, 0);
-  thread.comments[0] = { ...original.comment, own: "Manual" };
+  assert.equal(rows().filter((r) => authorMatches(r, "Recheck author")).length, 1);
+  assert.ok(rows().every((r) => authorMatches(r, "Unchecked")));
+  data.reviews["88_1:0"].history[0].action = "Undone";
+  assert.ok(!rows().some((r) => authorMatches(r, "Recheck author")));
+  data.reviews = {};
   assert.equal(active().length, 0);
 });
 
@@ -547,12 +544,12 @@ test("checked-only rows scope reply preparation, Page checks and metrics indepen
   }));
   const all = rows();
   const r = all.find((row) => row.comment.id === "0");
-  const checks = new Map([[r.key, r.authorCheck]]);
-  const checked = all.filter((row) => authorMatches(row, "Checked by me", checks));
+  r.review = { checked: true };
+  const checked = all.filter((row) => authorMatches(row, "Checked by me"));
   assert.deepEqual(batchSelection(checked, [], now), [r.key]);
   assert.deepEqual(replyBatches(checked, "all", now)[0].commentIds, [r.comment.id]);
   assert.equal(responseStats(checked).pending, 1);
   assert.equal(rows().length, 4);
   assert.equal(data.seen, 2);
-  assert.equal(authorMatches(r, "Checked by me", new Map()), false);
+  assert.equal(authorMatches(rows().find((row) => row.key === r.key), "Checked by me"), false);
 });

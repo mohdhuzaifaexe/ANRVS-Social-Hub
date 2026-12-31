@@ -418,6 +418,10 @@ const batchInput = z
             station: draft.shape.station,
             synced: z.iso.datetime(),
             checked: z.iso.datetime(),
+            authorReview: z.object({
+              version: z.number().int().positive(),
+              profile: z.number().int().nonnegative(),
+            }).strict().optional(),
             assignmentVersion: z.number().int().nonnegative(),
             body: z.string().trim().min(1).max(batchBodyLimit),
             reviewed: z.boolean(),
@@ -440,7 +444,7 @@ async function draftBatch(c: PoolClient, me: Member, input: unknown) {
       "Check the wording and station of each reply before review.",
     );
   const connection = await c.query(
-    "SELECT feed,comment_threads FROM facebook_connection WHERE slot=1 AND page_id=$1 AND revision=$2 FOR SHARE",
+    "SELECT feed,comment_threads,profile_version FROM facebook_connection WHERE slot=1 AND page_id=$1 AND revision=$2 FOR SHARE",
     [pageId, revision],
   );
   if (!connection.rowCount)
@@ -458,6 +462,20 @@ async function draftBatch(c: PoolClient, me: Member, input: unknown) {
       "A reply already exists. Refresh the inbox and open the saved reply.",
       409,
     );
+  // A check can be undone in another tab while the preview is open.
+  // The connection lock keeps these private versions stable until commit.
+  if (entries.some((entry) => entry.authorReview !== undefined)) {
+    const reviews = await c.query(
+      `SELECT page_id || ':' || post_id || ':' || comment_id AS key, version
+       FROM facebook_author_reviews WHERE member=$1 AND page_id=$2 AND checked`,
+      [me.id, pageId],
+    );
+    const active = new Map(reviews.rows.map((r) => [r.key, r.version]));
+    if (entries.some((e) => e.authorReview !== undefined &&
+        (active.get(e.key) !== e.authorReview.version ||
+         connection.rows[0].profile_version !== e.authorReview.profile)))
+      throw new Problem("Author check changed. Refresh the inbox. No drafts saved.", 409);
+  }
   const now = Date.now();
   const titles = new Intl.DateTimeFormat("en-IN", {
     dateStyle: "medium",
@@ -628,7 +646,7 @@ export async function POST(req: NextRequest) {
           403,
         );
       if (action === "facebookDraftBatch") return draftBatch(c, me, input);
-      if (action === "facebookInboxSeen" || action === "facebookAssignComment" || action === "facebookOwnComment")
+      if (action === "facebookAuthorReview" || action === "facebookInboxSeen" || action === "facebookAssignComment" || action === "facebookOwnComment")
         return json(await manageInbox(c, me, input));
       if (
         action === "facebookSchedulePost" ||

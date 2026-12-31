@@ -29,6 +29,8 @@ function store() {
     row,
     events,
     async query(sql, values) {
+      if (sql.startsWith("DELETE FROM facebook_author_reviews") ||
+          sql.startsWith("UPDATE facebook_author_reviews")) return { rows: [] };
       if (sql.startsWith("SELECT comment_threads"))
         return {
           rows:
@@ -1812,4 +1814,69 @@ test("saved hidden comments and fresh Page matches prevent direct replies",async
   f.db.row.comment_threads[original.id].comments[0].own="Manual";
   await assert.rejects(f.run(),{status:409});
   assert.equal(f.writes.length,0);
+});
+
+test("personal checks require a complete visible comment, current versions and the signed-in member", async () => {
+  const target = { id: message.id, text: message.message, authorUnknown: true };
+  const thread = { synced: new Date().toISOString(), comments: [target] };
+  const cmd = {
+    action: "facebookAuthorReview", pageId: page.id, revision: 5, postId: original.id,
+    commentId: message.id, version: 0, synced: thread.synced, profileVersion: 2,
+    reviewVersion: 0, checked: true,
+  };
+  const writes = [];
+  const db = {
+    async query(sql, args) {
+      if (sql.includes("FROM facebook_connection")) {
+        assert.match(sql, /FOR UPDATE/);
+        return { rows: [{ thread, profile_version: 2 }] };
+      }
+      assert.match(sql, /facebook_author_reviews/);
+      writes.push(args);
+      return { rowCount: writes.length === 1 ? 1 : 0, rows: [{ checked: true, version: 1 }] };
+    },
+  };
+  const member = { id: 17, role: "Viewer" };
+  const mark = (extra = {}) => manageInbox(db, member, { ...cmd, ...extra });
+  await assert.rejects(mark({ member: 99 }));
+  for (const extra of [{ synced: "old" }, { version: 1 }, { profileVersion: 1 }, { commentId: "987_3" }])
+    await assert.rejects(mark(extra), { status: 409 });
+  for (const fields of [{ own: "Page" }, { own: "Profile" }, { own: "Manual" },
+                         { hidden: true }, { truncated: true }, { text: "  " }]) {
+    thread.comments = [{ ...target, ...fields }];
+    await assert.rejects(mark(), { status: 409 });
+  }
+  thread.comments = [target];
+  assert.equal(writes.length, 0);
+  assert.equal((await mark()).review.checked, true);
+  assert.deepEqual(writes, [[page.id, original.id, message.id, member.id]]);
+  await assert.rejects(mark(), { status: 409 });
+  await assert.rejects(mark({ checked: false, reviewVersion: 3 }), { status: 409 });
+  assert.deepEqual(writes.at(-1), [...writes[0], false, 3]);
+});
+
+test("resync keeps unchanged reviews, resets edits and drops absent or own comments", async () => {
+  const db = await commentStore();
+  const query = db.query.bind(db);
+  const calls = [];
+  db.query = async (sql, args) => {
+    if (sql.includes("facebook_author_reviews")) calls.push([sql.split(" ")[0], ...args]);
+    return query(sql, args);
+  };
+  const run = async (data) => {
+    calls.length = 0;
+    await importThread(db, () => ({ data }));
+    return calls;
+  };
+  const keep = ["DELETE", page.id, original.id, [message.id]];
+  const drop = ["DELETE", page.id, original.id, []];
+  const reset = ["UPDATE", page.id, original.id, [message.id]];
+  await run([message]);
+  assert.deepEqual(await run([message]), [keep]);
+  const edit = { ...message, message: "किस दिन?" };
+  assert.deepEqual(await run([edit]), [keep, reset]);
+  assert.deepEqual(await run([{ ...edit, from: { id: "92711" } }]), [keep, reset]);
+  assert.deepEqual(await run([{ ...edit, from: page }]), [drop]);
+  await run([message]);
+  assert.deepEqual(await run([]), [drop]);
 });

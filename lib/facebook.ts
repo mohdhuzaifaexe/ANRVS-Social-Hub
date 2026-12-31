@@ -627,6 +627,44 @@ function visibleThread(thread: CommentThread) {
   return { synced: thread.synced, comments: thread.comments.filter((c) => !c.own) };
 }
 
+// Each personal review is private to the signed-in member. The connection row
+// lock serializes marks, undo, hiding and sync. Keep only the last ten events.
+const reviewEvent = (kind: "Checked" | "Undone" | "Changed") =>
+  `jsonb_build_array(jsonb_build_object('action','${kind}','at',clock_timestamp()))`;
+
+async function refreshAuthorReviews(
+  c: PoolClient,
+  page: string,
+  post: string,
+  prior: CommentThread | undefined,
+  comments: FacebookComment[],
+) {
+  const keep: string[] = [];
+  const changed: string[] = [];
+  for (const comment of comments) {
+    const old = prior?.comments.find((entry) => entry.id === comment.id);
+    if (!old || old.own || comment.own || old.created !== comment.created) continue;
+    keep.push(comment.id);
+    // A masked or shortened body cannot establish that the text is unchanged.
+    if (comment.hidden || comment.truncated || !comment.text ||
+        old.text !== comment.text || old.authorUnknown !== comment.authorUnknown ||
+        old.hidden !== comment.hidden || old.truncated !== comment.truncated)
+      changed.push(comment.id);
+  }
+  await c.query(
+    `DELETE FROM facebook_author_reviews
+     WHERE page_id=$1 AND post_id=$2 AND NOT (comment_id=ANY($3::text[]))`,
+    [page, post, keep],
+  );
+  if (changed.length)
+    await c.query(
+      `UPDATE facebook_author_reviews SET checked=false, version=version+1,
+        history=${reviewEvent("Changed")} || (history - 9)
+       WHERE page_id=$1 AND post_id=$2 AND comment_id=ANY($3::text[]) AND checked`,
+      [page, post, changed],
+    );
+}
+
 // Local inbox operations never need the Page credential.
 export async function inboxSnapshot(
   c: PoolClient,
@@ -635,6 +673,10 @@ export async function inboxSnapshot(
 ) {
   const { rows } = await c.query(
     `SELECT f.feed AS posts, f.comment_threads AS threads,
+      COALESCE((SELECT jsonb_object_agg(r.post_id || ':' || r.comment_id,
+        jsonb_build_object('checked',r.checked,'version',r.version,'history',r.history))
+        FROM facebook_author_reviews r WHERE r.page_id=f.page_id AND r.member=m.id),
+        '{}'::jsonb) AS reviews,
       f.profile_match IS NOT NULL AS linked, f.profile_version AS version,
       f.analytics->'tags' AS tags, f.inbox_seq AS sequence, m.facebook_seen AS seen
     FROM facebook_connection f CROSS JOIN members m
@@ -665,6 +707,14 @@ const inboxBase = z.object({
   revision: z.number().int().positive(),
 });
 const inboxCommand = z.discriminatedUnion("action", [
+  inboxBase.extend({
+    action: z.literal("facebookAuthorReview"),
+    postId, commentId: postId, synced: z.string().max(40),
+    version: z.number().int().nonnegative(),
+    profileVersion: z.number().int().nonnegative(),
+    reviewVersion: z.number().int().nonnegative(),
+    checked: z.boolean(),
+  }).strict(),
   inboxBase.extend({
     action: z.literal("facebookOwnComment"),
     postId, commentId: postId, synced: z.string().max(40),
@@ -700,19 +750,18 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
       throw new PageError("Inbox changed. Refresh the workspace.", 409);
     return { seen: true };
   }
-  if (!["Admin", "Reviewer"].includes(me.role))
+  if (cmd.action !== "facebookAuthorReview" && !["Admin", "Reviewer"].includes(me.role))
     throw new PageError("Only admins and reviewers can assign comments.", 403);
   if (cmd.action === "facebookOwnComment" && me.role !== "Admin")
     throw new PageError("Only admins can change hidden comments.", 403);
   const { postId: post } = cmd;
   // Use the same row lock as sync, reply checks, Page disconnect and direct sends.
-  const thread: CommentThread | undefined = (
-    await c.query(
-      `SELECT comment_threads->$1::text AS thread FROM facebook_connection
+  const connection = (await c.query(
+    `SELECT comment_threads->$1::text AS thread, profile_version FROM facebook_connection
      WHERE slot=1 AND page_id=$2 AND revision=$3 AND feed @> $4::jsonb FOR UPDATE`,
-      [post, cmd.pageId, cmd.revision, JSON.stringify([{ id: post }])],
-    )
-  ).rows[0]?.thread;
+    [post, cmd.pageId, cmd.revision, JSON.stringify([{ id: post }])],
+  )).rows[0];
+  const thread: CommentThread | undefined = connection?.thread;
   const target = thread?.comments.find((entry) => entry.id === cmd.commentId);
   if (
     !target ||
@@ -721,13 +770,38 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
     (target.assignmentVersion ?? 0) !== cmd.version
   )
     throw new PageError(
-      "The comment or assignment changed. Refresh before assigning.",
+      "The comment or assignment changed. Refresh the inbox.",
       409,
     );
+  if (cmd.action === "facebookAuthorReview") {
+    if (target.own || cmd.profileVersion !== connection.profile_version ||
+        (cmd.checked && (target.hidden || target.truncated || !target.text.trim())))
+      throw new PageError("Check the latest complete comment on Facebook first.", 409);
+    const args = [cmd.pageId, post, target.id, me.id];
+    const result = cmd.reviewVersion === 0 && cmd.checked
+      ? await c.query(
+          `INSERT INTO facebook_author_reviews
+            (page_id,post_id,comment_id,member,version,checked,history)
+           VALUES($1,$2,$3,$4,1,true,${reviewEvent("Checked")})
+           ON CONFLICT DO NOTHING RETURNING version, checked, history`, args)
+      : await c.query(
+          `UPDATE facebook_author_reviews SET version=version+1, checked=$5,
+             history=${reviewEvent(cmd.checked ? "Checked" : "Undone")} || (history - 9)
+           WHERE page_id=$1 AND post_id=$2 AND comment_id=$3 AND member=$4
+             AND version=$6 AND checked<>$5 RETURNING version, checked, history`,
+          [...args, cmd.checked, cmd.reviewVersion]);
+    if (!result.rowCount)
+      throw new PageError("Your author check changed. Refresh before trying again.", 409);
+    return { review: result.rows[0] };
+  }
   let action = "cleared a Facebook comment assignment";
   if (cmd.action === "facebookOwnComment") {
     if (cmd.hide ? !!target.own : target.own !== "Manual")
       throw new PageError("Comment visibility changed. Refresh the inbox.", 409);
+    await c.query(
+      "DELETE FROM facebook_author_reviews WHERE page_id=$1 AND post_id=$2 AND comment_id=$3",
+      [cmd.pageId, post, target.id],
+    );
     if (cmd.hide) target.own = "Manual";
     else delete target.own;
     action = cmd.hide ? "hid an own comment in the team inbox" : "restored a hidden comment";
@@ -894,6 +968,7 @@ export async function facebookAction(
       "UPDATE facebook_connection SET profile_match=$1, profile_version=profile_version+1 WHERE slot=1",
       [match],
     );
+    await c.query("DELETE FROM facebook_author_reviews WHERE page_id=$1", [id]);
     await event(link ? "enabled personal comment filtering" : "disabled personal comment filtering");
     return { linked: link };
   }
@@ -951,6 +1026,7 @@ export async function facebookAction(
     await c.query(
       "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,profile_match=NULL,profile_version=profile_version+1,post_grant=NULL,insights_grant=NULL,analytics=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
     );
+    await c.query("DELETE FROM facebook_author_reviews WHERE page_id=$1", [id]);
     await event("disconnected Facebook Page · " + row.name);
     return {
       message:
@@ -1138,6 +1214,7 @@ export async function facebookAction(
         if (prior?.replyCheck && prior.text === comment.text)
           comment.replyCheck = prior.replyCheck;
       }
+      await refreshAuthorReviews(c, id, post, snapshot, comments);
       thread = { synced: new Date().toISOString(), comments };
     }
     await c.query(
@@ -1223,6 +1300,10 @@ export async function facebookAction(
     await c.query(
       "UPDATE facebook_connection SET feed=$1::jsonb,comment_threads=$4::jsonb,synced=clock_timestamp(),sync_notice=$2,name=$3,status='Verified',checked=clock_timestamp(),verified=clock_timestamp(),revision=revision+1 WHERE slot=1",
       [JSON.stringify(posts), null, name, JSON.stringify(retained)],
+    );
+    await c.query(
+      "DELETE FROM facebook_author_reviews WHERE page_id=$1 AND NOT (post_id=ANY($2::text[]))",
+      [id, Object.keys(retained)],
     );
     await event("synced Facebook posts · " + posts.length);
     return {

@@ -15,13 +15,12 @@ import {
 
 type Props = {
   rows: InboxRow[];
-  checkedAuthors: ReadonlyMap<string, string>;
   desk: Desk;
   close: () => void;
   saved: (count: number, state: string) => void;
 };
 
-export function ReplyBatch({ rows, desk, close, saved, checkedAuthors }: Props) {
+export function ReplyBatch({ rows, desk, close, saved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -104,6 +103,9 @@ export function ReplyBatch({ rows, desk, close, saved, checkedAuthors }: Props) 
             key: row.key,
             synced: row.synced,
             checked: row.comment.replyCheck!.checked,
+            authorReview: row.review?.checked
+              ? { version: row.review.version, profile: row.profileVersion }
+              : undefined,
             assignmentVersion: row.comment.assignmentVersion ?? 0,
           })),
         }),
@@ -191,8 +193,8 @@ export function ReplyBatch({ rows, desk, close, saved, checkedAuthors }: Props) 
               <blockquote dir="auto">{row.comment.text}</blockquote>
               <small className={row.changed ? "fb-warning" : undefined}>
                 {row.stationHint}
-                {authorMatches(row, "Checked by me", checkedAuthors)
-                  ? " Author checked by you in this view."
+                {authorMatches(row, "Checked by me")
+                  ? " Author checked by you · Saved in your account."
                   : row.comment.authorUnknown !== false
                     ? " Author ID unavailable. Check the original before replying."
                     : " Author ID available. Check the original if unsure."}

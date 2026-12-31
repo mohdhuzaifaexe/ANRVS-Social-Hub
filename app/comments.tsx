@@ -85,7 +85,6 @@ export function Comments({
   const [owner, assignFilter] = useState("*");
   const [post, pick] = useState("*");
   const [authorView, setAuthorView] = useState<AuthorView>("All authors");
-  const [checkedAuthors, setCheckedAuthors] = useState(new Map<string, string>());
   const [picked, pickRows] = useState<string[]>([]);
   const [preview, setPreview] = useState<InboxRow[]>();
   const [batchNotice, notify] = useState("");
@@ -152,28 +151,32 @@ export function Comments({
             : String(r.owner) === owner)) &&
       (!needle || clean(r.comment.text + " " + r.post.text).includes(needle)),
   );
-  const inAuthorView = (r: InboxRow) => authorMatches(r, authorView, checkedAuthors);
+  const inAuthorView = (r: InboxRow) => authorMatches(r, authorView);
   const scoped = searched.filter(inAuthorView);
   function changeAuthors(view: AuthorView) {
     if (view === authorView) return;
     // Never bring an out-of-scope selection into a checked-only preview.
     pickRows((prev) => rows.filter((r) =>
-      prev.includes(r.key) && inAuthorView(r) && authorMatches(r, view, checkedAuthors)
+      prev.includes(r.key) && inAuthorView(r) && authorMatches(r, view)
     ).map((r) => r.key));
     setAuthorView(view);
   }
   function toggleAuthor(r: InboxRow) {
-    const undo = authorMatches(r, "Checked by me", checkedAuthors);
+    if (!local || locked || !snapshot) return;
+    const undo = authorMatches(r, "Checked by me");
     if (!undo && !confirm(
-      "Have you checked the original on Facebook and confirmed someone else wrote this comment? This mark is only for your current Comments view.",
+      "Have you checked the original on Facebook and confirmed someone else wrote this comment? This check will be saved for your Hub account.",
     )) return;
-    setCheckedAuthors((previous) => {
-      const next = new Map(previous);
-      if (undo) next.delete(r.key);
-      else next.set(r.key, r.authorCheck);
-      return next;
-    });
     if (undo) pickRows((prev) => prev.filter((key) => key !== r.key));
+    void run("facebookAuthorReview", {
+      postId: r.post.id,
+      commentId: r.comment.id,
+      synced: r.synced,
+      version: r.comment.assignmentVersion ?? 0,
+      profileVersion: r.profileVersion,
+      reviewVersion: r.review?.version ?? 0,
+      checked: !undo,
+    });
   }
   const stats = responseStats(scoped);
   const now = Date.now();
@@ -349,7 +352,15 @@ export function Comments({
             errors.length >= 3
           )
             break;
-        } else count++;
+        } else {
+          count++;
+          if (action === "facebookAuthorReview" && result.review) {
+            const key = String(extra.postId) + ":" + String(extra.commentId);
+            setSnapshot((old) => old && {
+              ...old, reviews: { ...old.reviews, [key]: result.review },
+            });
+          }
+        }
       }
       if (!signal.aborted) {
         if (sync)
@@ -365,6 +376,8 @@ export function Comments({
           message(
             action === "facebookInboxSeen"
               ? "Marked all loaded comments as read for you."
+              : action === "facebookAuthorReview"
+                ? extra.checked ? "Author check saved for you." : "Author check undone."
               : action === "facebookOwnComment"
                 ? extra.hide
                   ? "Hidden from the team inbox. Restore under Own comments."
@@ -387,7 +400,7 @@ export function Comments({
     } finally {
       if (!signal.aborted) {
         try {
-          await reload();
+          if (action !== "facebookAuthorReview" || !count) await reload();
         } catch {
           errors.push("Refresh the workspace for current results.");
         }
@@ -656,14 +669,14 @@ export function Comments({
                 <button key={view} type="button" disabled={locked}
                   aria-pressed={authorView === view}
                   onClick={() => changeAuthors(view)}>
-                  {view} {searched.filter((r) => authorMatches(r, view, checkedAuthors)).length}
+                  {view} {searched.filter((r) => authorMatches(r, view)).length}
                 </button>
               ))}
             </div>
             <small>
-              An ID alone cannot rule out your personal account. Use View comment,
-              then mark someone else's comment as checked. Checks are private to
-              this view and reset when you leave Comments or sync that post again.
+              Use View comment before marking someone else's comment. Checks are saved
+              for your account and survive a refresh. Recheck author shows comments
+              that changed after your check. An available ID alone does not prove ownership.
               Changing author filters removes excluded selections.
             </small>
           </div>
@@ -812,7 +825,6 @@ export function Comments({
           <ReplyBatch
             desk={desk}
             rows={preview}
-            checkedAuthors={checkedAuthors}
             close={() => setPreview(undefined)}
             saved={onSaved}
           />
@@ -995,7 +1007,7 @@ export function Comments({
                   )}
                 </div>
                 <small>
-                  {authorMatches(r, "Checked by me", checkedAuthors) && (
+                  {authorMatches(r, "Checked by me") && (
                     <strong className="ci-new">Checked by me · </strong>
                   )}
                   {comment.authorUnknown !== false ? "Author ID unavailable · " : "Author ID available · "}
@@ -1005,6 +1017,24 @@ export function Comments({
               <p dir="auto">
                 {comment.text || "No text available. Check the original."}
               </p>
+              {authorMatches(r, "Recheck author") && (
+                <small className="fb-warning">
+                  The comment or author information changed. Check the original again.
+                </small>
+              )}
+              {r.review && (
+                <details className="ci-review-history">
+                  <summary>
+                    My author checks · {r.review.history[0].action} · {stamp(r.review.history[0].at)}
+                  </summary>
+                  <small>Private to your account · Latest 10 changes, newest first</small>
+                  <ol>
+                    {r.review.history.map((event, index) => (
+                      <li key={index}>{event.action} · {stamp(event.at)}</li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               {r.pending && (
                 <small className="ci-age">
                   Waiting{" "}
@@ -1114,15 +1144,17 @@ export function Comments({
                   >
                     View comment <ExternalLink size={13} />
                   </a>
+                  {local && !comment.hidden && !comment.truncated && comment.text.trim() && (
                   <button
                     type="button"
                     disabled={locked}
-                    aria-pressed={authorMatches(r, "Checked by me", checkedAuthors)}
+                    aria-pressed={authorMatches(r, "Checked by me")}
                     onClick={() => toggleAuthor(r)}
                   >
-                    {authorMatches(r, "Checked by me", checkedAuthors)
+                    {authorMatches(r, "Checked by me")
                       ? "Undo author check" : "Checked · not mine"}
                   </button>
+                  )}
                   {canSync && (
                     <button
                       disabled={locked}
@@ -1136,11 +1168,6 @@ export function Comments({
                         pickRows((previous) =>
                           previous.filter((k) => k !== key),
                         );
-                        setCheckedAuthors((prev) => {
-                          const next = new Map(prev);
-                          next.delete(key);
-                          return next;
-                        });
                         void run("facebookOwnComment", {
                           postId: p.id,
                           commentId: comment.id,

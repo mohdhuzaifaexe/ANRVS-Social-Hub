@@ -2,7 +2,14 @@ import type { Item, CommentThread, Desk, FacebookPost } from "./desk";
 import type { PostLabel, attribution } from "./analytics";
 import type { analyzeComment } from "./assistant";
 
+export type AuthorReview = {
+  version: number;
+  checked: boolean;
+  history: { action: "Checked" | "Undone" | "Changed"; at: string }[];
+};
+
 export type Snapshot = {
+  reviews?: Record<string, AuthorReview>;
   linked: boolean;
   version: number;
   counts: { Page: number; Profile: number; Manual: number };
@@ -100,11 +107,8 @@ export function inboxRows(
         return [
           {
             key,
-            // A check belongs to this import and profile, not just its wording.
-            authorCheck: JSON.stringify([
-              key, data.version, thread.synced, comment.assignmentVersion ?? 0,
-              comment.authorUnknown !== false,
-            ]),
+            review: data.reviews?.[post.id + ":" + comment.id],
+            profileVersion: data.version,
             comment,
             post,
             item,
@@ -163,13 +167,12 @@ export function inboxRows(
   return rows;
 }
 export type InboxRow = ReturnType<typeof inboxRows>[number];
-export const authorViews = ["All authors", "ID missing", "ID available", "Checked by me"] as const;
+export const authorViews = ["All authors", "ID missing", "ID available", "Unchecked", "Checked by me", "Recheck author"] as const;
 export type AuthorView = (typeof authorViews)[number];
 
 export function authorMatches(
   row: InboxRow,
   view: AuthorView,
-  checked: ReadonlyMap<string, string>,
 ) {
   if (row.comment.own) return false;
   switch (view) {
@@ -180,7 +183,11 @@ export function authorMatches(
     case "ID available":
       return row.comment.authorUnknown === false;
     case "Checked by me":
-      return !!row.authorCheck && checked.get(row.key) === row.authorCheck;
+      return row.review?.checked === true;
+    case "Unchecked":
+      return !row.review?.checked;
+    case "Recheck author":
+      return !row.review?.checked && row.review?.history[0]?.action === "Changed";
   }
 }
 

@@ -187,3 +187,17 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS facebook_seen integer NOT NULL DEFA
 ALTER TABLE facebook_connection
  ADD COLUMN IF NOT EXISTS profile_match text,
  ADD COLUMN IF NOT EXISTS profile_version integer NOT NULL DEFAULT 0;
+
+-- ANRVS-026. Personal checks follow the lifetime of the cached Facebook comments.
+-- No Facebook author identifiers, names, tokens or copies of comment text.
+CREATE TABLE IF NOT EXISTS facebook_author_reviews (
+  page_id text NOT NULL,
+  post_id text NOT NULL,
+  comment_id text NOT NULL,
+  member int NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  version integer NOT NULL CHECK (version > 0),
+  checked boolean NOT NULL,
+  history jsonb NOT NULL CHECK (jsonb_typeof(history)='array' AND jsonb_array_length(history) BETWEEN 1 AND 10),
+  PRIMARY KEY (page_id,post_id,comment_id,member)
+);
+CREATE INDEX IF NOT EXISTS facebook_author_reviews_member ON facebook_author_reviews(member,page_id);

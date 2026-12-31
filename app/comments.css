@@ -346,3 +346,22 @@
     flex: 1 1 120px;
   }
 }
+.ci-review-history {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--quiet);
+  font-size: 14px;
+}
+.ci-review-history summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+}
+.ci-review-history[open] summary {
+  margin-bottom: 8px;
+}
+.ci-review-history ol {
+  padding-left: 20px;
+  line-height: 1.7;
+  margin: 6px 0;
+}
