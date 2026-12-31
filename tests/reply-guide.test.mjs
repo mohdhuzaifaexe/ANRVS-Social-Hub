@@ -142,6 +142,7 @@ test("records use the latest revision, stay scoped to the station and omit inter
     date: r.document_date,
     link: r.source,
     match: true,
+    checked: false,
   });
   assert.ok(records.slice(1).every((rec) => !rec.link && !rec.match));
   assert.doesNotMatch(JSON.stringify(records), /SECRET|old|javascript|user:p/);

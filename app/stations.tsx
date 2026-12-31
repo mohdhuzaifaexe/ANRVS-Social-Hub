@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import {
   ArrowUpRight,
+  CalendarClock,
   ChevronRight,
   FileText,
   Lightbulb,
@@ -27,7 +28,18 @@ import {
   type Station,
 } from "../lib/desk";
 
+import { dayLabel, plusDays } from "../lib/calendar";
+import { evidenceState } from "../lib/reply-guide";
+import {
+  followLabel,
+  followUps,
+  isClosed,
+  latestRecords,
+} from "../lib/evidence";
+
 type Props = {
+  today: string;
+  showDue: boolean;
   desk: Desk;
   busy: boolean;
   save: (data: Record<string, unknown>) => Promise<string | undefined>;
@@ -47,7 +59,7 @@ const stamp = (iso: string) =>
     minute: "2-digit",
     timeZone: "Asia/Kolkata",
   });
-function Details({ entry: e }: { entry: Entry }) {
+function Details({ entry: e, today }: { entry: Entry; today?: string }) {
   return (
     <>
       {e.notes && <p className="notes">{e.notes}</p>}
@@ -65,6 +77,26 @@ function Details({ entry: e }: { entry: Entry }) {
           )}
         </div>
       )}
+      {e.follow_up && (
+        <strong className="st-reminder">
+          <CalendarClock size={16} />
+          {today ? followLabel(e.follow_up, today) : "Previous reminder"} ·{" "}
+          {dayLabel(e.follow_up)} IST
+        </strong>
+      )}
+      {today && e.evidence !== "None" && (
+        <small
+          className={
+            evidenceState(e, today) === "Document checked" ? "" : "fb-warning"
+          }
+        >
+          {evidenceState(e, today)}
+          {e.source_checked && " · Checked by " + e.editor}
+        </small>
+      )}
+      {!today && e.source_checked && (
+        <small>Document checked by {e.editor} on this revision</small>
+      )}
       <small>
         {e.editor} · {stamp(e.updated)} IST · v{e.revision}
       </small>
@@ -73,6 +105,8 @@ function Details({ entry: e }: { entry: Entry }) {
 }
 export function Stations({
   desk,
+  today,
+  showDue,
   busy,
   save,
   clearError,
@@ -83,6 +117,13 @@ export function Stations({
   const { me, directory, log, items } = desk;
   const admin = me.role === "Admin",
     write = me.role !== "Viewer";
+  const [board, setBoard] = useState(showDue);
+  const [scope, setScope] = useState(showDue ? "Due now" : "All records");
+  const [lookup, setLookup] = useState("");
+  const [focus, setFocus] = useState("");
+  const [status, setStatus] = useState("");
+  const [follow, setFollow] = useState("");
+  const [checked, setChecked] = useState(false);
   const [key, setKey] = useState(directory[0].station);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
@@ -118,6 +159,49 @@ export function Stations({
       e.kind === filter ||
       (filter === "Sources" && e.evidence !== "None"),
   );
+  const tasks = followUps(log);
+  const latest = latestRecords(log);
+  const due = tasks.filter((e) => e.follow_up <= today);
+  const scopes: Record<string, Entry[]> = {
+    "All records": latest,
+    "Due now": due,
+    "Next 7 days": tasks.filter(
+      (e) => e.follow_up > today && e.follow_up <= plusDays(today, 7),
+    ),
+    "All reminders": tasks,
+    "No reminder": latest.filter((e) => !isClosed(e.status) && !e.follow_up),
+    Sources: latest.filter((e) => e.evidence !== "None"),
+    "Check source": latest.filter(
+      (e) => evidenceState(e, today) !== "Document checked",
+    ),
+  };
+  const stations = new Map(directory.map((s) => [s.station, s]));
+  const matches = scopes[scope].filter((e) => {
+    const s = stations.get(e.station);
+    return [
+      s?.name,
+      s?.hindi,
+      s?.code,
+      e.title,
+      e.reference,
+      e.evidence,
+      e.status,
+    ]
+      .join(" ")
+      .normalize("NFC")
+      .toLowerCase()
+      .includes(lookup.trim().normalize("NFC").toLowerCase());
+  });
+  function openRecord(e: Entry) {
+    setSearch("");
+    setKey(e.station);
+    setFilter("All");
+    setFocus(e.topic);
+    setBoard(false);
+    requestAnimationFrame(() =>
+      document.getElementById("st-" + e.topic)?.focus(),
+    );
+  }
   const station = editor?.type === "station" ? editor.row : undefined;
   const entry = editor?.type === "topic" ? editor.row : undefined;
   const deleteBlock =
@@ -155,7 +239,12 @@ export function Stations({
     clearError();
     setEditor(mode);
     if (mode.type === "topic") {
-      setKind(mode.row?.kind ?? kinds.find((k) => k === filter) ?? "Issue");
+      const initial =
+        mode.row?.kind ?? kinds.find((k) => k === filter) ?? "Issue";
+      setKind(initial);
+      setStatus(mode.row?.status ?? stages[initial][0]);
+      setFollow(mode.row?.follow_up ?? "");
+      setChecked(false);
       setEvidence(mode.row?.evidence ?? "None");
     }
     // Mount the form before opening so the browser can focus its first control.
@@ -163,6 +252,7 @@ export function Stations({
   }
   function choose(s: string) {
     setKey(s);
+    setFocus("");
     setFilter("All");
     if (window.matchMedia("(max-width: 760px)").matches)
       requestAnimationFrame(() =>
@@ -188,6 +278,8 @@ export function Stations({
             revision: entry?.revision,
             kind,
             evidence,
+            follow_up: isClosed(status) ? null : follow || null,
+            source_checked: evidence !== "None" && checked,
             document_date: fields.document_date || null,
             reference: fields.reference || "",
             source: fields.source || "",
@@ -210,8 +302,80 @@ export function Stations({
         : "Add record";
   return (
     <div className="stations">
+      <section className="panel st-board" aria-label="Evidence and follow-ups">
+        <div className="station-row">
+          <div>
+            <h2>Evidence &amp; follow-ups</h2>
+            <small>
+              All stations · {due.length} due now ·{" "}
+              {scopes["Next 7 days"].length} in the next 7 days ·{" "}
+              {scopes.Sources.length} with documents
+            </small>
+          </div>
+          <button aria-expanded={board} onClick={() => setBoard(!board)}>
+            <CalendarClock size={17} />{" "}
+            {board ? "Close list" : "Browse records"}
+          </button>
+        </div>
+        {board && (
+          <>
+            <div className="st-tabs">
+              {Object.entries(scopes).map(([label, list]) => (
+                <button
+                  key={label}
+                  aria-pressed={label === scope}
+                  onClick={() => setScope(label)}
+                >
+                  {label} {list.length}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              aria-label="Search station records"
+              placeholder="Station, record title, status or document number"
+              value={lookup}
+              onChange={(e) => setLookup(e.target.value)}
+            />
+            <small>
+              {matches.length} results · Latest revision per record · Reminders
+              use IST and never publish posts.
+            </small>
+            <div className="st-results">
+              {matches.map((e) => (
+                <button key={e.topic} onClick={() => openRecord(e)}>
+                  <span>
+                    <strong>
+                      {stations.get(e.station)?.name} · {e.title}
+                    </strong>
+                    <small>
+                      {e.kind} · {e.status} ·{" "}
+                      {e.evidence !== "None" && e.evidence + " · "}
+                      {evidenceState(e, today)}
+                    </small>
+                  </span>
+                  <span className="st-reminder">
+                    {e.follow_up && !isClosed(e.status)
+                      ? followLabel(e.follow_up, today) +
+                        " · " +
+                        dayLabel(e.follow_up)
+                      : "Open record"}{" "}
+                    <ChevronRight size={16} />
+                  </span>
+                </button>
+              ))}
+              {!matches.length && (
+                <p>
+                  No matching records. Use Add record below or try another
+                  filter.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </section>
       <section className="panel directory">
-        <div className="st-row">
+        <div className="station-row">
           <h2>
             Directory <small>{directory.length} stations</small>
           </h2>
@@ -256,7 +420,7 @@ export function Stations({
         aria-label="Station details"
       >
         <div className="panel st-summary">
-          <div className="st-row">
+          <div className="station-row">
             <div className="station-heading">
               <TrainFront />
               <div>
@@ -291,7 +455,7 @@ export function Stations({
           </div>
         </div>
         <div className="panel tracker">
-          <div className="st-row">
+          <div className="station-row">
             <h2>Station records</h2>
             {write && (
               <button
@@ -322,14 +486,19 @@ export function Stations({
             ))}
           </div>
           {filtered.map(([e, ...prior]) => (
-            <article key={e.topic}>
-              <div className="st-row">
+            <article
+              key={e.topic}
+              tabIndex={-1}
+              id={"st-" + e.topic}
+              data-selected={focus === e.topic}
+            >
+              <div className="station-row">
                 <strong>
                   {e.kind} · {e.title}
                 </strong>
                 <b className="stage">{e.status}</b>
               </div>
-              <Details entry={e} />
+              <Details entry={e} today={today} />
               {!!prior.length && (
                 <details>
                   <summary>Previous updates ({prior.length})</summary>
@@ -410,7 +579,7 @@ export function Stations({
               void submit(e.currentTarget);
             }}
           >
-            <div className="st-row">
+            <div className="station-row">
               <h2>{heading}</h2>
               <button
                 type="button"
@@ -469,7 +638,12 @@ export function Stations({
                     <select
                       disabled={!!entry}
                       value={kind}
-                      onChange={(e) => setKind(e.target.value as Entry["kind"])}
+                      onChange={(e) => {
+                        const value = e.target.value as Entry["kind"];
+                        setKind(value);
+                        setStatus(stages[value][0]);
+                        setChecked(false);
+                      }}
                     >
                       {kinds.map((k) => (
                         <option key={k}>{k}</option>
@@ -481,7 +655,11 @@ export function Stations({
                     <select
                       key={kind}
                       name="status"
-                      defaultValue={entry?.status}
+                      value={status}
+                      onChange={(e) => {
+                        setStatus(e.target.value);
+                        setChecked(false);
+                      }}
                     >
                       {stages[kind].map((s) => (
                         <option key={s}>{s}</option>
@@ -489,12 +667,53 @@ export function Stations({
                     </select>
                   </label>
                 </div>
+                {isClosed(status) ? (
+                  <small>
+                    This status clears the follow-up reminder when you save.
+                  </small>
+                ) : (
+                  <div className="st-plan">
+                    <label>
+                      Follow-up date (IST)
+                      <input
+                        type="date"
+                        min="2000-01-01"
+                        max="2099-12-31"
+                        value={follow}
+                        onChange={(e) => setFollow(e.target.value)}
+                      />
+                    </label>
+                    <div className="station-row">
+                      {[0, 7, 30].map((n) => (
+                        <button
+                          type="button"
+                          key={n}
+                          onClick={() => setFollow(plusDays(today, n))}
+                        >
+                          {n ? "In " + n + " days" : "Today"}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={!follow}
+                        onClick={() => setFollow("")}
+                      >
+                        Clear date
+                      </button>
+                    </div>
+                    <small>
+                      Optional team reminder in Notifications. Nothing will be
+                      posted.
+                    </small>
+                  </div>
+                )}
                 <label>
                   Title
                   <input
                     name="title"
                     required
                     maxLength={140}
+                    onChange={() => setChecked(false)}
                     defaultValue={entry?.title}
                   />
                 </label>
@@ -511,9 +730,10 @@ export function Stations({
                   Source type
                   <select
                     value={evidence}
-                    onChange={(e) =>
-                      setEvidence(e.target.value as Entry["evidence"])
-                    }
+                    onChange={(e) => {
+                      setChecked(false);
+                      setEvidence(e.target.value as Entry["evidence"]);
+                    }}
                   >
                     {evidenceTypes.map((t) => (
                       <option key={t}>{t}</option>
@@ -535,6 +755,7 @@ export function Stations({
                           required
                           type="date"
                           name="document_date"
+                          onChange={() => setChecked(false)}
                           defaultValue={entry?.document_date ?? ""}
                         />
                       </label>
@@ -542,6 +763,7 @@ export function Stations({
                         Reference number
                         <input
                           name="reference"
+                          onChange={() => setChecked(false)}
                           maxLength={180}
                           defaultValue={entry?.reference}
                         />
@@ -551,6 +773,7 @@ export function Stations({
                       Public HTTPS link
                       <input
                         name="source"
+                        onChange={() => setChecked(false)}
                         type="url"
                         placeholder="https://"
                         maxLength={1200}
@@ -561,6 +784,19 @@ export function Stations({
                       Include a link or reference number. Only share public,
                       redacted documents. The link is copied into the draft
                       source field.
+                    </small>
+                    <label className="st-check">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => setChecked(e.target.checked)}
+                      />
+                      I checked the original document, date and subject for this
+                      revision.
+                    </label>
+                    <small>
+                      Leave unchecked if unsure. A document check alone does not
+                      confirm an approval or service date.
                     </small>
                   </>
                 )}

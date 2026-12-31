@@ -201,3 +201,8 @@ CREATE TABLE IF NOT EXISTS facebook_author_reviews (
   PRIMARY KEY (page_id,post_id,comment_id,member)
 );
 CREATE INDEX IF NOT EXISTS facebook_author_reviews_member ON facebook_author_reviews(member,page_id);
+
+-- ANRVS-027. Both fields belong to a revision. Old records remain unchecked.
+ALTER TABLE station_log
+  ADD COLUMN IF NOT EXISTS follow_up date,
+  ADD COLUMN IF NOT EXISTS source_checked boolean NOT NULL DEFAULT false;

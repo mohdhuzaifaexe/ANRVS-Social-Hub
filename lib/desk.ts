@@ -158,6 +158,8 @@ export type Entry = {
   reference: string;
   source: string;
   document_date: string | null;
+  follow_up: string | null;
+  source_checked: boolean;
 };
 export type FacebookComment = {
   own?: "Page" | "Profile" | "Manual";

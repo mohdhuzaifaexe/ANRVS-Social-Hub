@@ -166,6 +166,7 @@ export default function Home() {
   }, [toast]);
   const [planner, setPlanner] = useState<Planner | null>(null);
   const [focus, setFocus] = useState<{ day: string } | null>(null);
+  const [openDue, setOpenDue] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   function showPlan(p: Planner) {
     setError("");
@@ -240,6 +241,7 @@ export default function Home() {
     setAdvanced(false);
     setToast("");
     setPage(i);
+    setOpenDue(0);
     setFocus(null);
     setFilter(f);
     setStation("");
@@ -727,7 +729,7 @@ export default function Home() {
           >
             {dark ? <Sun /> : <Moon />}
           </button>
-          <Notifications comments={() => go(12)} desk={desk} select={setItem} now={now} />
+          <Notifications due={() => { go(6); setOpenDue(Date.now()); }} comments={() => go(12)} desk={desk} select={setItem} now={now} />
 
           <button
             className="refresh tool"
@@ -1076,6 +1078,9 @@ export default function Home() {
           />
         ) : page === 6 ? (
           <Stations
+            key={openDue}
+            today={indiaDay(now)}
+            showDue={!!openDue}
             desk={desk}
             busy={busy}
             save={act}

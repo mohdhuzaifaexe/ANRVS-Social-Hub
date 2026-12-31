@@ -62,7 +62,7 @@
   gap: 16px;
   scroll-margin-top: 84px;
 }
-.st-row,
+.station-row,
 .st-buttons,
 .station-heading,
 .idea-card,
@@ -73,7 +73,7 @@
   flex-wrap: wrap;
   gap: 10px;
 }
-.st-row,
+.station-row,
 .idea-card {
   justify-content: space-between;
 }
@@ -179,7 +179,7 @@
   background: #0a213a88;
   backdrop-filter: blur(3px);
 }
-.station-form .st-row button {
+.station-form .station-row button {
   padding: 6px;
 }
 .station-form input[name="code"] {
@@ -261,4 +261,75 @@
 .hero h2,
 .hero p {
   overflow-wrap: anywhere;
+}
+
+.st-board {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.st-board h2 {
+  margin: 0 0 5px;
+}
+.st-board > input {
+  margin: 14px 0 8px;
+}
+.st-results {
+  margin-top: 10px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 3px;
+}
+.st-results button {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  padding: 13px;
+  border-radius: 0;
+  border-width: 1px 0 0;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.st-results span:first-child {
+  min-width: 0;
+  flex: 1 1 300px;
+}
+.st-results small {
+  display: block;
+  font-weight: 400;
+  margin-top: 5px;
+}
+.st-reminder,
+.station-form .st-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--green);
+  font-size: 14px;
+}
+.st-reminder svg {
+  flex: none;
+}
+.st-plan {
+  background: var(--hover);
+  padding: 12px;
+  border-radius: 10px;
+}
+.st-plan .station-row {
+  margin: 8px 0;
+  gap: 5px;
+  justify-content: start;
+}
+.station-form .st-check input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.tracker article {
+  scroll-margin: 95px 0;
+}
+.tracker article[data-selected="true"] {
+  padding: 14px;
+  border-radius: 10px;
+  outline: 2px solid var(--green);
 }

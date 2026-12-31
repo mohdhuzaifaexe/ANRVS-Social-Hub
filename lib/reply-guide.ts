@@ -410,14 +410,76 @@ export function relatedRecords(
       date: e.document_date,
       link: recordLink(e.source),
       match: themes(e.title).some((t) => wanted.includes(t)),
+      checked: !!e.source_checked,
     }))
     .sort(
       (a, b) =>
         Number(b.match) - Number(a.match) ||
-        Number(b.type === "RTI reply") - Number(a.type === "RTI reply") ||
-        (b.date ?? "").localeCompare(a.date ?? ""),
+        Number(b.checked) - Number(a.checked) ||
+        (b.date ?? "").localeCompare(a.date ?? "") ||
+        Number(b.type === "RTI reply") - Number(a.type === "RTI reply"),
     )
     .slice(0, 3);
+}
+
+export function sourceState(
+  type: string,
+  date: string | null,
+  checked: boolean,
+  today: string,
+) {
+  if (type !== "RTI reply" && type !== "Official notice") return "No document";
+  if (
+    !date ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date
+  )
+    return "Check document date";
+  if (date > today) return "Future document date";
+  if (!checked) return "Document not checked";
+  if (Date.parse(today) - Date.parse(date) >= 90 * 86400000)
+    return "90+ days old · Check for updates";
+  return "Document checked";
+}
+
+export function evidenceState(e: Entry, today: string) {
+  return sourceState(e.evidence, e.document_date, !!e.source_checked, today);
+}
+
+// Only a fixed topic label and an ISO document date can enter this template.
+// Dates describe the document itself, never an opening or approval.
+export function sourceReply(
+  r: { type: string; date: string | null; checked: boolean; match: boolean },
+  topic: Topic | undefined,
+  today: string,
+) {
+  if (!r.match || !topic || !Object.hasOwn(labels, topic)) return "";
+  const subject = labels[topic];
+  if (
+    !r.date ||
+    sourceState(r.type, r.date, r.checked, today) !== "Document checked"
+  )
+    return (
+      subject +
+      " पर ताज़ा स्थिति की पुष्टि के लिए रेलवे की हाल की सूचना ज़रूरी है। यदि आपके पास सार्वजनिक सूचना का लिंक है तो कृपया साझा करें।"
+    );
+  const date = new Date(r.date).toLocaleDateString("hi-IN", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const source =
+    r.type === "RTI reply"
+      ? date + " के आरटीआई जवाब"
+      : date + " की आधिकारिक सूचना";
+  return (
+    subject +
+    " पर " +
+    source +
+    " में उस समय की जानकारी है। मौजूदा स्थिति के लिए रेलवे की नवीनतम सूचना देखना ज़रूरी है।"
+  );
 }
 
 function words(s: string) {

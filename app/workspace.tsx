@@ -16,7 +16,8 @@ import {
   Share2,
   CheckCircle2,
 } from "lucide-react";
-import { reminder } from "../lib/calendar";
+import { followUps } from "../lib/evidence";
+import { indiaDay, reminder } from "../lib/calendar";
 import { CaptionHint } from "./versions";
 import { type Media, type Draft, type Item, type Desk } from "../lib/desk";
 
@@ -234,11 +235,13 @@ export function Preview({
   );
 }
 export function Notifications({
+  due,
   comments,
   now,
   desk,
   select,
 }: {
+  due: () => void;
   comments: () => void;
   desk: Desk;
   now: number;
@@ -254,7 +257,9 @@ export function Notifications({
         ? ["Changes", "Approved"].includes(i.state)
         : i.state === "In review" && ["Admin", "Reviewer"].includes(me.role)),
   );
-  const count = tasks.length + desk.unreadComments;
+  const today = indiaDay(now);
+  const dueCount = followUps(desk.log).filter((e) => e.follow_up <= today).length;
+  const count = tasks.length + desk.unreadComments + dueCount;
   return (
     <>
       <button
@@ -279,6 +284,15 @@ export function Notifications({
           </button>
         </div>
         <p>Based on the latest workspace refresh.</p>
+        {dueCount > 0 && (
+          <button className="line" onClick={() => { dialog.current?.close(); due(); }}>
+            <span className="subject">
+              {dueCount} station follow-up{dueCount === 1 ? "" : "s"} due
+              <small>Overdue or due today · View station records</small>
+            </span>
+            <ChevronRight />
+          </button>
+        )}
         {desk.unreadComments > 0 && (
           <button className="line" onClick={() => {dialog.current?.close();comments()}}>
             <span className="subject">

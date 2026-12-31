@@ -82,6 +82,8 @@ const files = [
   "app/workspace.css",
   "app/globals.css",
   "lib/desk.ts",
+  "lib/evidence.ts",
+  "tests/evidence.test.mjs",
   "lib/password.mjs",
   "public/rail.svg",
   "scripts/local.mjs",

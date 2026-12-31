@@ -4,6 +4,7 @@ import { ArrowUpRight, PenLine, RefreshCw } from "lucide-react";
 import type { Desk, Draft } from "../lib/desk";
 import { analyzeComment } from "../lib/assistant";
 import { attribution } from "../lib/analytics";
+import { indiaDay } from "../lib/calendar";
 import { spam } from "../lib/inbox";
 import {
   checkClaim,
@@ -12,6 +13,8 @@ import {
   relatedRecords,
   replyOptions,
   replyStyles,
+  sourceReply,
+  sourceState,
 } from "../lib/reply-guide";
 
 type Props = {
@@ -112,7 +115,10 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
     return () => controller.abort();
   }, [key, linked, page_id, revision, caption]);
   const post = caption ?? saved ?? "";
-  const result = useMemo(() => analyzeComment(incoming, post), [incoming, post]);
+  const result = useMemo(
+    () => analyzeComment(incoming, post),
+    [incoming, post],
+  );
   const plan = useMemo(
     () => replyOptions(incoming, post, result, alternate),
     [incoming, post, result, alternate],
@@ -136,6 +142,7 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
     );
     return keys.length > 0 && !keys.includes(station);
   }, [station, incoming, result.sensitive, desk.directory]);
+  const today = indiaDay(Date.now());
   const waiting = linked && caption === undefined && saved === undefined;
   return (
     <div className="reply-help">
@@ -148,14 +155,21 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
       </small>
       {!result.sensitive && (
         <small>
-          {plan.implicit ? "Topic from saved post" : plan.topic ? "Comment" : plan.parent.length ? "Post topic" : "Comment only"}
+          {plan.implicit
+            ? "Topic from saved post"
+            : plan.topic
+              ? "Comment"
+              : plan.parent.length
+                ? "Post topic"
+                : "Comment only"}
           {plan.topic && " · " + plan.topic}
           {waiting
             ? " · Loading saved post…"
             : !post && key
               ? " · Saved post unavailable"
               : !plan.implicit && plan.parent.length
-                ? (plan.topic ? " · Post topic · " : " · ") + plan.parent.join(", ")
+                ? (plan.topic ? " · Post topic · " : " · ") +
+                  plan.parent.join(", ")
                 : ""}
         </small>
       )}
@@ -192,22 +206,63 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
           <summary>Check station records ({records.length})</summary>
           <small>
             Internal references for the selected station. Verify the document
-            and route. These details stay out of the suggestion.
+            and route. Only a checked document under 90 days old can supply a
+            date. Notes, references and links stay out of the text.
           </small>
-          {records.map((r, i) => (
-            <div key={i}>
-              <strong>{r.title}</strong>
-              <small>
-                {r.match ? "Topic match" : "Station only"} · {r.type}
-                {r.date && " · " + r.date}
-              </small>
-              {r.link && (
-                <a href={r.link} rel="noreferrer" target="_blank">
-                  Open source <ArrowUpRight size={14} />
-                </a>
-              )}
-            </div>
-          ))}
+          {records.map((r, i) => {
+            const state = sourceState(r.type, r.date, r.checked, today);
+            const text =
+              conflict ||
+              plan.mismatch ||
+              result.multiple ||
+              plan.named.length > 1
+                ? ""
+                : sourceReply(r, plan.topic, today);
+            return (
+              <div key={i}>
+                <strong>{r.title}</strong>
+                <small>
+                  {r.match ? "Topic match" : "Station only"} · {r.type}
+                  {r.date && " · " + r.date}
+                </small>
+                <small
+                  className={state === "Document checked" ? "" : "fb-warning"}
+                >
+                  {state}
+                </small>
+                {r.link && (
+                  <a href={r.link} rel="noreferrer" target="_blank">
+                    Open source <ArrowUpRight size={14} />
+                  </a>
+                )}
+                {text && (
+                  <>
+                    <span lang="hi" className="rg-evidence">
+                      {text}
+                    </span>
+                    <button
+                      type="button"
+                      className="text"
+                      disabled={busy || waiting || body.trim() === text}
+                      onClick={() => {
+                        if (
+                          confirm(
+                            "Check that this document and route match the comment. Use this wording and replace any current reply?",
+                          )
+                        )
+                          apply(text);
+                      }}
+                    >
+                      <PenLine size={15} />
+                      {state === "Document checked"
+                        ? "Use dated reply"
+                        : "Ask for an update"}
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
         </details>
       )}
       <div

@@ -13,6 +13,8 @@ import {
   PageError,
 } from "../../../lib/facebook";
 import {batchEligible, batchLimit, batchBodyLimit, privateReply} from "../../../lib/inbox";
+import { isClosed } from "../../../lib/evidence";
+import { indiaDay } from "../../../lib/calendar";
 import { z } from "zod";
 import {
   assetId,
@@ -128,6 +130,8 @@ const stationFields = z.object({
     ),
 });
 const logFields = z.object({
+  follow_up: planDate.nullable().optional(),
+  source_checked: z.boolean().default(false),
   title: z.string().trim().min(1).max(140),
   notes: z.string().trim().max(3000),
   kind: z.enum(kinds),
@@ -368,7 +372,8 @@ export async function GET(req: NextRequest) {
       )
     ).rows;
     const log = (
-      await c.query(`SELECT l.*, to_char(l.document_date,'YYYY-MM-DD') AS document_date, m.name AS editor
+      await c.query(`SELECT l.*, to_char(l.document_date,'YYYY-MM-DD') AS document_date,
+      to_char(l.follow_up,'YYYY-MM-DD') AS follow_up, m.name AS editor
       FROM station_log l JOIN members m ON m.id=l.actor ORDER BY l.updated DESC, l.revision DESC`)
     ).rows;
     const campaigns = (
@@ -937,12 +942,13 @@ export async function POST(req: NextRequest) {
       const topic = adding
         ? random()
         : z.string().min(1).max(80).parse(input.topic);
+      let follow = f.follow_up ?? null;
       let author = me.id,
         revision = 1;
       if (!adding) {
         const last = (
           await c.query(
-            "SELECT author,revision,kind FROM station_log WHERE topic=$1 AND station=$2 ORDER BY revision DESC LIMIT 1",
+            "SELECT author,revision,kind,to_char(follow_up,'YYYY-MM-DD') AS follow_up FROM station_log WHERE topic=$1 AND station=$2 ORDER BY revision DESC LIMIT 1",
             [topic, key],
           )
         ).rows[0];
@@ -958,11 +964,17 @@ export async function POST(req: NextRequest) {
           );
         if (last.kind !== f.kind)
           throw new Problem("Record type cannot be changed.");
+        // A client predating reminders must not silently delete one.
+        if (f.follow_up === undefined) follow = last.follow_up;
         author = last.author;
         revision = last.revision + 1;
       }
       if (!(stages[f.kind] as readonly string[]).includes(f.status))
         throw new Problem("Choose a valid status for this record.");
+      if (isClosed(f.status)) follow = null;
+      if (f.source_checked && (f.evidence === "None" || !f.document_date ||
+          f.document_date > indiaDay(Date.now())))
+        throw new Problem("Check a dated document before marking it as reviewed.");
       if (f.evidence === "None") {
         if (f.source || f.reference || f.document_date)
           throw new Problem("Select the document type first.");
@@ -976,8 +988,8 @@ export async function POST(req: NextRequest) {
         );
       }
       await c.query(
-        `INSERT INTO station_log(topic,revision,station,author,actor,kind,title,status,notes,evidence,reference,source,document_date)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        `INSERT INTO station_log(topic,revision,station,author,actor,kind,title,status,notes,evidence,reference,source,document_date,follow_up,source_checked)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           topic,
           revision,
@@ -992,6 +1004,8 @@ export async function POST(req: NextRequest) {
           f.reference,
           f.source,
           f.document_date,
+          follow,
+          f.source_checked,
         ],
       );
       await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [

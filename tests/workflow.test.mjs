@@ -207,7 +207,9 @@ test(
         await call(creator, { ...data, status: "Sanctioned" }, 400);
         await call(creator, { ...data, status: "Resolved" }, 400);
         await call(creator, { ...data, station: "missing" }, 400);
-        const { topic } = await call(creator, data);
+        await call(creator, { ...data, follow_up: "2027-02-29" }, 400);
+        await call(creator, { ...data, source_checked: true }, 400);
+        const { topic } = await call(creator, { ...data, follow_up: "2027-01-02" });
         const edit = {
           ...data,
           topic,
@@ -217,8 +219,11 @@ test(
           evidence: "RTI reply",
           document_date: "2026-01-02",
           reference: "AB/12",
+          source_checked: true,
+          follow_up: "2027-01-05",
         };
         await call(creator, { ...edit, reference: "" }, 400);
+        await call(creator, { ...edit, document_date: "9999-12-31" }, 400);
         await call(creator, { ...edit, document_date: "2026-02-30" }, 400);
         await call(creator, { ...edit, source: "javascript:bad" }, 400);
         await call(creator, { ...edit, station: "Tanda" }, 409);
@@ -231,6 +236,7 @@ test(
           evidence: "Official notice",
           source: "https://example.org/status",
           status: "Completed",
+          source_checked: false,
         };
         const result = await Promise.all(
           [admin, creator].map((cookie) =>
@@ -252,6 +258,8 @@ test(
         assert.equal(versions.length, 3);
         assert.equal(versions[1].document_date, edit.document_date);
         assert.equal(versions[1].reference, "AB/12");
+        assert.deepEqual(versions.map((v) => v.follow_up), [null, "2027-01-05", "2027-01-02"]);
+        assert.deepEqual(versions.map((v) => v.source_checked), [false, true, false]);
         assert.equal(versions[0].source, next.source);
         assert.equal(versions[2].status, "Proposed");
         for (const [kind, status] of [

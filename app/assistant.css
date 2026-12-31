@@ -198,3 +198,11 @@
   background: var(--paper);
   border-radius: 9px;
 }
+.rg-evidence {
+  background: var(--paper);
+  line-height: 1.65;
+  border-inline-start: 3px solid var(--green);
+  padding: 10px 12px;
+  margin-top: 6px;
+  border-radius: 6px;
+}
