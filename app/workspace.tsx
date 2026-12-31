@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { followUps } from "../lib/evidence";
 import { indiaDay, reminder } from "../lib/calendar";
+import { PhotoPreview } from "./image-review";
+import { reviewFor, altDelivery } from "../lib/image-plan";
 import { CaptionHint } from "./versions";
 import { type Media, type Draft, type Item, type Desk } from "../lib/desk";
 
@@ -170,14 +172,15 @@ export function Preview({
           </div>
         </div>
         {images.length > 0 && (
-          <div className="image-mosaic">
-            {images.map((m) => (
-              <img
-                key={m.id}
-                alt={m.alt}
-                src={"/api/hub?image=" + m.id + "&size=thumb"}
-              />
-            ))}
+          <div className="version-preview">
+            {images.map((m,i) => {
+              const review = reviewFor(m,d.mediaPlan);
+              return <div key={m.id}>
+                <PhotoPreview image={m} review={review}/>
+                <small>Image {i+1} · Alt text · {review.alt}</small>
+              </div>;
+            })}
+            <small>{altDelivery(d.platform)}</small>
           </div>
         )}
         {ig && !images.length && (

@@ -218,3 +218,14 @@ CREATE TABLE IF NOT EXISTS facebook_moderation (
   PRIMARY KEY(page_id,post_id,comment_id,version)
 );
 ALTER TABLE items ADD COLUMN IF NOT EXISTS comment_blocked boolean NOT NULL DEFAULT false;
+
+-- ANRVS-029. An attachment belongs to one version. Library pixels never change.
+ALTER TABLE media
+  ADD COLUMN IF NOT EXISTS crop_of integer REFERENCES media(id),
+  ADD COLUMN IF NOT EXISTS crop_rect jsonb;
+CREATE INDEX IF NOT EXISTS media_crop_parent ON media(crop_of) WHERE crop_of IS NOT NULL;
+ALTER TABLE item_media
+  ADD COLUMN IF NOT EXISTS version_alt text,
+  ADD COLUMN IF NOT EXISTS rights text NOT NULL DEFAULT 'Pending'
+    CHECK (rights IN ('Pending','Team owned','Permission granted','Credit required')),
+  ADD COLUMN IF NOT EXISTS credit text NOT NULL DEFAULT '';

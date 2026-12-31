@@ -8,6 +8,7 @@ import {
   Loading,
   useAppearance,
 } from "./workspace";
+import { newPlatformPlan, planFor, reviewIssue, reviewFor } from "../lib/image-plan";
 import { attached, MediaLibrary, Attachments, PostImages } from "./media";
 import { Calendar, PlanDialog, PlanSummary, type Planner } from "./calendar";
 import { Stations } from "./stations";
@@ -58,7 +59,7 @@ import {
   Search,
 } from "lucide-react";
 import {
-  canReopenFacebookPost,
+  canReopenPost,
   canReopenFacebookReply,
   facebookCommentLink,
   promptFor,
@@ -614,7 +615,16 @@ export default function Home() {
     edit = own && ["Draft", "Changes"].includes(item!.state);
   const change = (action: string, extra = {}) =>
     act({ action, id: item?.id, revision: item?.revision, ...extra });
-  const patch = (d: Partial<Draft>) => setDraft({ ...draft!, ...d });
+  const patch = (d: Partial<Draft>) => {
+    const next = { ...draft!, ...d };
+    if (d.platform && draft && d.platform !== draft.platform)
+      next.mediaPlan = newPlatformPlan(attached(desk, next.images), next.mediaPlan);
+    if (d.images && next.mediaPlan)
+      next.mediaPlan = Object.fromEntries(Object.entries(next.mediaPlan).filter(([id])=>d.images!.includes(Number(id))));
+    setDraft(next);
+  };
+  const mediaWarning = item?.kind === "Post" && attached(desk,item.images)
+    .some(m => reviewIssue(reviewFor(m,item.mediaPlan),item.body));
   const mediaProps = {
     desk,
     busy,
@@ -1177,7 +1187,9 @@ export default function Home() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    change(item ? "edit" : "create", { draft });
+                    change(item ? "edit" : "create", { draft: draft.kind === "Post"
+                      ? { ...draft, mediaPlan: planFor(attached(desk,draft.images),draft.mediaPlan) }
+                      : draft });
                   }}
                 >
                   <div className="pair">
@@ -1352,6 +1364,7 @@ export default function Home() {
                     <Attachments
                       {...mediaProps}
                       post={draft}
+                      review={(mediaPlan) => patch({ mediaPlan })}
                       update={(images) => patch({ images })}
                     />
                   )}
@@ -1387,7 +1400,7 @@ export default function Home() {
                   <div className="body" dir="auto">
                     {item.body}
                   </div>
-                  <PostImages images={attached(desk, item.images)} />
+                  <PostImages post={item} images={attached(desk, item.images)} />
                   {item.state !== "Shared" && (
                     <DraftChecks desk={desk} draft={item} id={item.id} />
                   )}
@@ -1462,7 +1475,7 @@ export default function Home() {
                       {item.state === "Draft" && (
                         <button
                           className="primary"
-                          disabled={busy}
+                          disabled={busy || !!mediaWarning}
                           onClick={() => change("submit")}
                         >
                           Submit for review
@@ -1503,7 +1516,7 @@ export default function Home() {
                           <button
                             id="approve"
                             className="primary"
-                            disabled={busy}
+                            disabled={busy || !!mediaWarning}
                           >
                             <Check /> Approve
                           </button>
@@ -1514,7 +1527,7 @@ export default function Home() {
                     ))}
                   {item.state === "Approved" && write && (!item.comment_blocked || item.facebook_delivery === "Unconfirmed") && (
                     <>
-                      {(canReopenFacebookReply(item, me) || canReopenFacebookPost(item, me)) && (
+                      {(canReopenFacebookReply(item, me) || canReopenPost(item, me)) && (
                         <button
                           disabled={busy}
                           onClick={() => {

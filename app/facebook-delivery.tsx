@@ -146,7 +146,7 @@ export function FacebookDelivery({
                     <li key={m.id}>
                       <img
                         src={"/api/hub?image=" + m.id + "&size=thumb"}
-                        alt={m.alt}
+                        alt={item.mediaPlan?.[m.id]?.alt ?? m.alt}
                         onLoad={() =>
                           setLoaded((ids) =>
                             ids.includes(m.id) ? ids : [...ids, m.id],

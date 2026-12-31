@@ -213,3 +213,40 @@
     padding: 15px;
   }
 }
+
+/* The thumbnail and saved copy use the same crop rectangle. */
+.photo-plan,
+.version-form .photo-plan,
+.photo-row,
+.version-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 10px;
+  padding: 0;
+  margin: 12px 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.photo-plan legend { font-weight: 700; padding: 0 0 6px; }
+.photo-row {
+  padding: 12px;
+  margin: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.photo-row label { min-width: 0; }
+.photo-row textarea { min-height: 4.6em; }
+.photo-row input[type="range"] { width: 100%; padding: 0; accent-color: var(--green); }
+.photo-tools, .photo-settings { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.photo-tools button { padding: 7px; }
+.photo-settings label { flex: 1 1 110px; }
+.photo-settings small { flex: 1 1 100px; }
+.photo-preview { background: var(--quiet); padding: 6px; border-radius: 8px; }
+.photo-frame { position: relative; width: 100%; overflow: hidden; margin: 0 auto; }
+.photo-frame img { position: absolute; max-width: none; max-height: none; object-fit: fill; }
+.version-preview small { display: block; margin-top: 6px; }
+small.photo-warning, .version-form small.photo-warning { color: #914407; font-weight: 600; }
+[data-theme="night"] small.photo-warning { color: #ffd695; }
+small.photo-ok, .version-form small.photo-ok { color: var(--green); }

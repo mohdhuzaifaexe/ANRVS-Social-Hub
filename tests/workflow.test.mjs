@@ -541,7 +541,7 @@ test(
     );
     await t.test(
       "private media, validation, duplicate rejection and ordered post attachments",
-      async () => {
+      async (t) => {
         const create = async (format, colour) =>
           sharp({
             create: {
@@ -588,6 +588,7 @@ test(
         await upload(admin, Buffer.from("not an image"), 400);
         await upload(admin, Buffer.from("<svg></svg>"), 400);
         await upload(admin, image, 409, "missing");
+        await upload(admin, image, 400, "", "png");
         await upload(creator, image, 400, "", "jpeg", " ");
         const first = await upload(creator, image, 200, "Tanda");
         await upload(admin, image, 409);
@@ -672,6 +673,164 @@ test(
         const saved = async () =>
           (await call(viewer)).items.find((i) => i.id === id);
         assert.deepEqual((await saved()).images, [second, first]);
+        await t.test(
+          "Tanda: reopening and cropping Instagram keeps approved Facebook and X unchanged",
+          async () => {
+            const first = await upload(
+              creator,
+              await create("jpeg", "#" + randomBytes(3).toString("hex")),
+              200,
+              "Tanda",
+            );
+            const file = (await call(viewer)).media.find((m) => m.id === first);
+            const plan = (m, alt) => ({
+              alt,
+              revision: m.revision,
+              rights: "Team owned",
+              credit: "",
+            });
+            const a = plan(file, "Station entrance");
+            const b = plan(
+              library.find((m) => m.id === second),
+              "Platform view",
+            );
+            const original = {
+              ...post,
+              images: [second, first],
+              mediaPlan: { [first]: a, [second]: b },
+            };
+            const { id: source } = await call(creator, {
+              action: "create",
+              draft: original,
+            });
+            const command = { action: "createVersions", id: source, revision: 1 };
+            const ig = { platform: "Instagram", body: "Instagram caption" };
+            const x = {
+              platform: "X",
+              body: "Short caption",
+              mediaPlan: original.mediaPlan,
+            };
+            await call(
+              creator,
+              { ...command, targets: [{ ...ig, images: [first, third] }] },
+              409,
+            );
+            await call(
+              creator,
+              {
+                ...command,
+                targets: [
+                  {
+                    ...ig,
+                    mediaPlan: { [first]: a, [second]: { ...b, revision: 55 } },
+                  },
+                ],
+              },
+              409,
+            );
+            const {
+              ids: [insta, short],
+            } = await call(creator, { ...command, targets: [ig, x] });
+            const read = async (id) =>
+              (await call(viewer)).items.find((i) => i.id === id);
+            const approve = async (id, revision) => {
+              await call(creator, { action: "submit", id, revision });
+              await call(reviewer, { action: "approve", id, revision: revision + 1 });
+            };
+            await approve(source, 2);
+            await approve(short, 1);
+            const pending = await read(insta);
+            const xBefore = await read(short);
+            assert.equal(xBefore.state, "Approved");
+            assert.equal(pending.mediaPlan[first].rights, "Pending");
+            assert.equal(pending.mediaPlan[first].alt, a.alt);
+            await call(creator, { action: "submit", id: insta, revision: 1 }, 409);
+            const edit = (revision, draft) => ({
+              action: "edit",
+              id: insta,
+              revision,
+              draft,
+            });
+            await call(creator, edit(1, { ...original, ...ig }));
+            await approve(insta, 2);
+            const before = [await read(source), await read(short)];
+            const reopen = { action: "reopenPost", id: insta, revision: 4 };
+            await call(reviewer, reopen, 403);
+            await call(creator, reopen);
+            const crop = { shape: "4:5", x: 100, y: 50 };
+            const cropped = {
+              ...original,
+              ...ig,
+              images: [first, second],
+              mediaPlan: {
+                [first]: {
+                  ...a,
+                  crop,
+                  alt: "Portrait detail",
+                  rights: "Credit required",
+                  credit: "Photo by team",
+                },
+                [second]: b,
+              },
+            };
+            await call(viewer, edit(5, cropped), 403);
+            await call(
+              creator,
+              edit(5, {
+                ...cropped,
+                mediaPlan: {
+                  ...cropped.mediaPlan,
+                  [first]: { ...a, crop: { ...crop, x: 101 } },
+                },
+              }),
+              400,
+            );
+            await call(
+              creator,
+              edit(5, {
+                ...cropped,
+                mediaPlan: { ...cropped.mediaPlan, [first]: { ...a, crop, alt: " " } },
+              }),
+              400,
+            );
+            await call(creator, edit(5, cropped));
+            await call(creator, edit(5, cropped), 409);
+            const saved = await read(insta);
+            const copy = saved.images[0];
+            assert.notEqual(copy, first);
+            assert.equal(saved.images[1], second);
+            assert.equal(saved.state, "Draft");
+            assert.equal(saved.mediaPlan[copy].alt, "Portrait detail");
+            const libraryNow = (await call(viewer)).media;
+            const photo = libraryNow.find((m) => m.id === copy);
+            assert.equal(photo.crop_of, first);
+            assert.equal(photo.station, "Tanda");
+            assert.deepEqual(photo.crop_rect, {
+              left: 764,
+              top: 0,
+              width: 96,
+              height: 120,
+            });
+            const data = await fetch(base + "/api/hub?image=" + copy, {
+              headers: { cookie: viewer },
+            });
+            const metadata = await sharp(
+              Buffer.from(await data.arrayBuffer()),
+            ).metadata();
+            assert.equal(metadata.width, 96);
+            assert.equal(metadata.height, 120);
+            assert.equal(metadata.exif, undefined);
+            assert.equal(libraryNow.find((m) => m.id === first).alt, file.alt);
+            await call(creator, { action: "submit", id: insta, revision: 6 }, 409);
+            await call(
+              creator,
+              edit(6, { ...saved, body: "Instagram caption\nPhoto by team" }),
+            );
+            await approve(insta, 7);
+            assert.equal((await read(insta)).state, "Approved");
+            assert.deepEqual([await read(source), await read(short)], before);
+          },
+        );
         const remove = { action: "deleteImage", mediaId: first, revision: 2 };
         await call(creator, remove, 403);
         await call(admin, remove, 409);
@@ -691,7 +850,7 @@ test(
           action: "edit",
           id,
           revision: 1,
-          draft: { ...post, images: [second] },
+          draft: { ...post, images: [second], mediaPlan: { [second]: { alt: "Platform", revision: 1, rights: "Team owned", credit: "" } } },
         });
         await call(admin, remove);
         assert.equal((await get(admin)).status, 404);
@@ -729,6 +888,7 @@ test(
           incoming: "",
           source: "https://example.org/report",
           images: media,
+          mediaPlan: Object.fromEntries(media.map(id => [id, { revision: 1, alt: "Tanda", rights: "Team owned", credit: "" }])),
         };
         const { id } = await call(creator, { action: "create", draft: post });
         const x = { platform: "X", body: "टांडा पर आपकी राय?" };
@@ -788,7 +948,7 @@ test(
         );
         await call(reviewer, {
           ...edit,
-          draft: { ...post, ...ig, body: "Changed", images: [] },
+          draft: { ...post, ...ig, body: "Changed", images: [], mediaPlan: {} },
         });
         await call(reviewer, { ...command, id: ids[1], targets: [ig] }, 409);
         const after = (await call(viewer)).items.find((i) => i.id === ids[1]);

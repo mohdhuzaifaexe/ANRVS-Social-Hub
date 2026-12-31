@@ -1,4 +1,13 @@
 "use client";
+import { ImageReviewFields } from "./image-review";
+import { attached } from "./media";
+import {
+  newPlatformPlan,
+  planFor,
+  reviewFor,
+  reviewIssue,
+  type ImagePlan,
+} from "../lib/image-plan";
 import { adaptCaption } from "../lib/assistant";
 import { indiaDay } from "../lib/calendar";
 import { useState } from "react";
@@ -86,6 +95,20 @@ export function Versions({
               >
                 <span>{platform}</span>
                 <small>{version.state}</small>
+                {!!version.images?.length && (
+                  <small>
+                    {version.images.length}{" "}
+                    {version.images.length === 1 ? "photo" : "photos"} ·{" "}
+                    {attached(desk, version.images).some((m) =>
+                      reviewIssue(
+                        reviewFor(m, version.mediaPlan),
+                        version.body,
+                      ),
+                    )
+                      ? "Check rights"
+                      : "Rights checked"}
+                  </small>
+                )}
               </button>
             );
           })}
@@ -106,7 +129,14 @@ export function VersionEditor({
   desk: Desk;
   busy: boolean;
   cancel: () => void;
-  save: (targets: { platform: string; body: string }[]) => void;
+  save: (
+    targets: {
+      platform: string;
+      body: string;
+      images: number[];
+      mediaPlan: ImagePlan;
+    }[],
+  ) => void;
 }) {
   const linked = versionsOf(item, desk);
   const choices = platforms.filter(
@@ -114,6 +144,11 @@ export function VersionEditor({
   );
   const [selected, setSelected] = useState<string[]>([]);
   const [captions, setCaptions] = useState<Record<string, string>>({});
+  const [orders, setOrders] = useState<Record<string, number[]>>({});
+  const [plans, setPlans] = useState<Record<string, ImagePlan>>({});
+  const order = (p: string) => orders[p] ?? item.images ?? [];
+  const initial = newPlatformPlan(attached(desk, item.images), item.mediaPlan);
+  const plan = (p: string) => plans[p] ?? initial;
   const photos = item.images?.length ?? 0;
   const chosen = choices.filter((p) => selected.includes(p));
   const [day] = useState(() => indiaDay(Date.now()));
@@ -126,7 +161,15 @@ export function VersionEditor({
         e.preventDefault();
         if (chosen.length && !busy)
           save(
-            chosen.map((platform) => ({ platform, body: caption(platform) })),
+            chosen.map((platform) => ({
+              platform,
+              body: caption(platform),
+              images: order(platform),
+              mediaPlan: planFor(
+                attached(desk, order(platform)),
+                plan(platform),
+              ),
+            })),
           );
       }}
     >
@@ -144,7 +187,7 @@ export function VersionEditor({
               <img
                 key={id}
                 src={"/api/hub?image=" + id + "&size=thumb"}
-                alt={desk.media.find((m) => m.id === id)?.alt ?? ""}
+                alt={initial[id]?.alt ?? ""}
               />
             ))}
           </div>
@@ -188,12 +231,21 @@ export function VersionEditor({
             />
           </label>
           <CaptionHint platform={p} body={caption(p)} photos={photos} />
+          <ImageReviewFields
+            images={attached(desk, order(p))}
+            platform={p}
+            body={caption(p)}
+            busy={busy}
+            plan={plan(p)}
+            update={(v) => setPlans({ ...plans, [p]: v })}
+            order={(ids) => setOrders({ ...orders, [p]: ids })}
+          />
         </div>
       ))}
       <small>
-        Each draft starts with the same title, category, source and images.
-        Station and platform stay fixed once linked. Review and schedule each
-        draft separately.
+        Each version has its own caption, image order, framing, alt text and
+        usage rights. Station and platform stay fixed once linked. Review and
+        schedule each draft separately.
       </small>
       <div className="row">
         <button type="button" disabled={busy} onClick={cancel}>

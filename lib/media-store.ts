@@ -1,9 +1,17 @@
+import {
+  cropBox,
+  reviewIssue,
+  rightsOptions,
+  shapes,
+  type ImagePlan,
+  type ImageReview,
+} from "./image-plan";
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import { digest } from "./password.mjs";
-import type { Member } from "./desk";
+import type { Media, Member } from "./desk";
 
 export class MediaError extends Error {
   constructor(
@@ -24,7 +32,7 @@ const maxBytes = 10 * 1024 * 1024;
 const duplicate =
   "This image is already in the library. Select the existing image instead.";
 
-async function encode(input: Buffer) {
+async function encode(input: Buffer, mime: string) {
   const signature = input.toString("hex", 0, 12);
   const format = signature.startsWith("ffd8ff")
     ? "jpeg"
@@ -34,6 +42,8 @@ async function encode(input: Buffer) {
         ? "webp"
         : null;
   if (!format) throw new MediaError("Select a JPEG, PNG or WebP image.");
+  if (mime !== "image/" + format)
+    throw new MediaError("The declared file type does not match the image.");
   try {
     const source = sharp(input, {
       limitInputPixels: 32000000,
@@ -48,14 +58,12 @@ async function encode(input: Buffer) {
       throw new MediaError(
         "Only still JPEG, PNG and WebP images are supported.",
       );
-    const prepared = source
-      .rotate()
-      .resize({
-        width: 3200,
-        height: 3200,
-        fit: "inside",
-        withoutEnlargement: true,
-      });
+    const prepared = source.rotate().resize({
+      width: 3200,
+      height: 3200,
+      fit: "inside",
+      withoutEnlargement: true,
+    });
     const output =
       format === "png"
         ? prepared.png({ compressionLevel: 9 })
@@ -138,7 +146,10 @@ export async function upload(c: PoolClient, req: NextRequest, me: Member) {
     ).rowCount
   )
     throw new MediaError(duplicate, 409);
-  const { format, width, height, data, thumbnail } = await encode(input);
+  const { format, width, height, data, thumbnail } = await encode(
+    input,
+    file.type.toLowerCase(),
+  );
   const stem =
     file.name
       .split(/[\\/]/)
@@ -213,7 +224,7 @@ export async function changeImage(
   const removing = input.action === "deleteImage";
   const image = (
     await c.query(
-      "SELECT uploader,filename,revision FROM media WHERE id=$1 FOR UPDATE",
+      "SELECT uploader,filename,revision,crop_of,station FROM media WHERE id=$1 FOR UPDATE",
       [id],
     )
   ).rows[0];
@@ -222,16 +233,22 @@ export async function changeImage(
   if (me.role !== "Admin" && (removing || image.uploader !== me.id))
     throw new MediaError("You cannot change this image.", 403);
   if (
-    (await c.query("SELECT 1 FROM item_media WHERE media_id=$1 LIMIT 1", [id]))
-      .rowCount
+    (
+      await c.query(
+        "SELECT 1 FROM item_media WHERE media_id=$1 UNION ALL SELECT 1 FROM media WHERE crop_of=$1 LIMIT 1",
+        [id],
+      )
+    ).rowCount
   )
     throw new MediaError(
-      "This image is attached to a saved post. Its details and file are protected.",
+      "A saved post or crop uses this image. Its details and file are protected.",
       409,
     );
   if (removing) await c.query("DELETE FROM media WHERE id=$1", [id]);
   else {
     const f = metadata.parse(input);
+    if (image.crop_of && image.station !== f.station)
+      throw new MediaError("A crop keeps the station of its source.", 409);
     await checkStation(c, f.station);
     await c.query(
       "UPDATE media SET station=$2,caption=$3,alt=$4,revision=revision+1 WHERE id=$1",
@@ -246,30 +263,212 @@ export async function changeImage(
   return NextResponse.json({ mediaId: id });
 }
 
+export const mediaPlan = z.record(
+  z.string().regex(/^[1-9][0-9]{0,9}$/),
+  z
+    .object({
+      revision: assetId,
+      alt: metadata.shape.alt,
+      rights: z.enum(rightsOptions),
+      credit: z.string().trim().max(200),
+      crop: z
+        .object({
+          shape: z.enum(shapes),
+          x: z.number().int().min(0).max(100),
+          y: z.number().int().min(0).max(100),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+);
+
+type Source = Pick<
+  Media,
+  | "id"
+  | "width"
+  | "height"
+  | "station"
+  | "alt"
+  | "caption"
+  | "revision"
+  | "format"
+  | "bytes"
+>;
+async function cropCopy(
+  c: PoolClient,
+  source: Source,
+  review: ImageReview,
+  actor: number,
+) {
+  const box = cropBox(source, review.crop);
+  if (box.width < 1 || box.height < 1)
+    throw new MediaError("This image is too small for the selected crop.");
+  if (box.width === source.width && box.height === source.height)
+    return source.id;
+  const original = (
+    await c.query("SELECT image,image_hash FROM media WHERE id=$1", [source.id])
+  ).rows[0];
+  if (
+    original.image.length !== source.bytes ||
+    digest(original.image) !== original.image_hash
+  )
+    throw new MediaError("The source photo changed. Refresh the library.", 409);
+  const picture = sharp(original.image, {
+    limitInputPixels: 32000000,
+    failOn: "warning",
+  });
+  const info = await picture.metadata();
+  if (
+    info.format !== source.format ||
+    info.width !== source.width ||
+    info.height !== source.height ||
+    (info.pages ?? 1) !== 1
+  )
+    throw new MediaError("Photo type or dimensions have changed.", 409);
+  const cropped = picture.extract(box);
+  const data = await (
+    source.format === "jpeg"
+      ? cropped.jpeg({ quality: 90, mozjpeg: true })
+      : source.format === "webp"
+        ? cropped.webp({ quality: 90 })
+        : cropped.png({ compressionLevel: 9 })
+  ).toBuffer();
+  if (data.length > maxBytes)
+    throw new MediaError("Cropped photo exceeds 10 MiB.", 413);
+  const thumb = await sharp(data)
+    .resize({
+      width: 480,
+      height: 480,
+      fit: "inside",
+      withoutEnlargement: true,
+    })
+    .webp({ quality: 80 })
+    .toBuffer();
+  const hash = digest(data);
+  const name =
+    "crop-" +
+    source.id +
+    "-" +
+    box.width +
+    "x" +
+    box.height +
+    "." +
+    (source.format === "jpeg" ? "jpg" : source.format);
+  const saved = await c.query(
+    `INSERT INTO media(station,uploader,filename,caption,alt,format,width,height,bytes,original_hash,image_hash,image,thumbnail,crop_of,crop_rect)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13,$14)
+     ON CONFLICT DO NOTHING RETURNING id`,
+    [
+      source.station,
+      actor,
+      name,
+      source.caption,
+      review.alt,
+      source.format,
+      box.width,
+      box.height,
+      data.length,
+      hash,
+      data,
+      thumb,
+      source.id,
+      box,
+    ],
+  );
+  if (saved.rowCount) return saved.rows[0].id as number;
+  // Reuse only identical pixels from the exact same immutable source and station.
+  const same = await c.query(
+    `SELECT id FROM media WHERE image_hash=$1 AND crop_of=$2
+      AND station IS NOT DISTINCT FROM $3 AND crop_rect=$4::jsonb FOR SHARE`,
+    [hash, source.id, source.station, box],
+  );
+  if (!same.rowCount)
+    throw new MediaError(
+      "This crop duplicates an existing image. Choose a different area.",
+      409,
+    );
+  return same.rows[0].id as number;
+}
+
 export async function setImages(
   c: PoolClient,
   id: number,
   kind: string,
   station: string,
   ids: number[],
+  plan: ImagePlan | undefined,
+  me: Member,
 ) {
-  if (ids.length) {
-    if (kind !== "Post")
-      throw new MediaError("Images can only be attached to posts.");
-    const allowed = await c.query(
-      "SELECT id FROM media WHERE id=ANY($1::int[]) AND (station IS NULL OR station=$2) ORDER BY id FOR SHARE",
-      [ids, station],
+  if (me.role === "Viewer") throw new MediaError("Read-only access.", 403);
+  if (ids.length && kind !== "Post")
+    throw new MediaError("Images can only be attached to posts.");
+  if (
+    plan &&
+    (Object.keys(plan).length !== ids.length || ids.some((k) => !plan[k]))
+  )
+    throw new MediaError(
+      "Match every image to its own review. Refresh the editor.",
+      409,
     );
-    if (allowed.rowCount !== ids.length)
+  const allowed = await c.query<Source>(
+    `SELECT id,station,revision,alt,caption,format,width,height,bytes FROM media
+     WHERE id=ANY($1::int[]) AND (station IS NULL OR station=$2) ORDER BY id FOR SHARE`,
+    [ids, station],
+  );
+  if (allowed.rowCount !== ids.length)
+    throw new MediaError(
+      "Select distinct, available images for this station.",
+      409,
+    );
+  const final = new Set<number>();
+  await c.query("DELETE FROM item_media WHERE item=$1", [id]);
+  for (const key of ids) {
+    const source = allowed.rows.find((m) => m.id === key)!;
+    const review = plan?.[key] ?? {
+      revision: source.revision,
+      alt: source.alt,
+      rights: "Pending",
+      credit: "",
+    };
+    if (
+      review.revision !== source.revision ||
+      source.width < 1 ||
+      source.height < 1 ||
+      source.width > 3200 ||
+      source.height > 3200 ||
+      source.bytes < 1 ||
+      source.bytes > maxBytes
+    )
       throw new MediaError(
-        "Select distinct, available images for this station.",
+        "Image changed. Refresh and review the latest copy.",
         409,
       );
-  }
-  await c.query("DELETE FROM item_media WHERE item=$1", [id]);
-  if (ids.length)
+    const mediaId = await cropCopy(c, source, review, me.id);
+    if (final.has(mediaId))
+      throw new MediaError("Select distinct images.", 409);
+    final.add(mediaId);
     await c.query(
-      "INSERT INTO item_media(item,media_id,position) SELECT $1,m.id,m.n FROM unnest($2::int[]) WITH ORDINALITY AS m(id,n)",
-      [id, ids],
+      "INSERT INTO item_media(item,media_id,position,version_alt,rights,credit) VALUES($1,$2,$3,$4,$5,$6)",
+      [id, mediaId, final.size, review.alt, review.rights, review.credit],
     );
+  }
+}
+
+export async function checkMediaReview(
+  c: PoolClient,
+  post: { id: number; station: string; body: string },
+) {
+  const { rows } = await c.query(
+    `SELECT a.position,a.rights,a.credit,COALESCE(a.version_alt,m.alt) AS alt,m.station
+     FROM item_media a JOIN media m ON m.id=a.media_id
+     WHERE a.item=$1 ORDER BY a.position FOR SHARE OF a,m`,
+    [post.id],
+  );
+  for (const r of rows) {
+    if (r.station && r.station !== post.station)
+      throw new MediaError("Check the image station.", 409);
+    const issue = reviewIssue(r, post.body);
+    if (issue) throw new MediaError("Image " + r.position + " · " + issue, 409);
+  }
 }

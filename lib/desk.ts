@@ -46,6 +46,8 @@ export type Member = {
   role: "Admin" | "Creator" | "Reviewer" | "Viewer";
 };
 export type Media = {
+  crop_of?: number | null;
+  crop_rect?: { left: number; top: number; width: number; height: number } | null;
   id: number;
   station: string | null;
   uploader: number;
@@ -61,6 +63,7 @@ export type Media = {
   revision: number;
 };
 export type Draft = {
+  mediaPlan?: import("./image-plan").ImagePlan;
   facebook_comment?: string | null;
   images?: number[];
   title: string;
@@ -128,6 +131,15 @@ export function canReopenFacebookPost(item: Item, member: Member) {
     !item.permalink && !item.facebook_post_id && !item.facebook_reply_id &&
     (item.facebook_delivery == null || item.facebook_delivery === "Rejected")
   );
+}
+
+export function canReopenPost(item: Item, member: Member) {
+  if (item.platform === "Facebook") return canReopenFacebookPost(item, member);
+  return (item.platform === "Instagram" || item.platform === "X") &&
+    item.kind === "Post" && item.state === "Approved" && member.role !== "Viewer" &&
+    item.author === member.id && !item.permalink && !item.facebook_delivery &&
+    !item.facebook_post_id && !item.facebook_comment && !item.facebook_reply_id &&
+    item.schedule_status !== "Scheduled";
 }
 
 export type Station = {

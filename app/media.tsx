@@ -12,6 +12,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { ImageReviewFields } from "./image-review";
+import { altDelivery, reviewFor, reviewIssue, type ImagePlan } from "../lib/image-plan";
 import type { Desk, Media, Draft } from "../lib/desk";
 
 type Common = {
@@ -68,7 +70,7 @@ function Gallery({
     [station, setStation] = useState(""),
     [author, setAuthor] = useState(""),
     [usage, setUsage] = useState("");
-  const used = new Set(desk.items.flatMap((i) => i.images ?? []));
+  const used = new Set([...desk.items.flatMap((i) => i.images ?? []), ...desk.media.map(m => m.crop_of)]);
   const matches = desk.media.filter(
     (m) =>
       (!post ||
@@ -146,6 +148,7 @@ function Gallery({
                 {stationName(desk, m)} · {used.has(m.id) ? "In use" : "Unused"}
               </small>
               <strong>{m.caption || m.filename}</strong>
+              {m.crop_of && <small>Crop of #{m.crop_of} · {m.width} × {m.height}</small>}
               <small>
                 {m.writer} · {m.format.toUpperCase()} · {size(m.bytes)}
               </small>
@@ -439,6 +442,8 @@ function MediaDialog({
             <small>
               Uploaded by {image.writer} · {stamp(image.uploaded)} IST
             </small>
+            {image.crop_of && <small>Crop of <a href={url(image.crop_of)} target="_blank" rel="noreferrer">image #{image.crop_of}</a></small>}
+            {desk.media.some(m => m.crop_of === image.id) && <small>Original protected by a saved crop.</small>}
             {image.caption && <p>{image.caption}</p>}
             <p>
               <b>Alt text</b> · {image.alt}
@@ -472,7 +477,7 @@ function MediaDialog({
               )}
             </div>
             {!post &&
-              !linked.length &&
+              !linked.length && !desk.media.some(m => m.crop_of === image.id) &&
               desk.me.role !== "Viewer" &&
               (desk.me.role === "Admin" || desk.me.id === image.uploader) && (
                 <div className="asset-head">
@@ -590,8 +595,9 @@ export function MediaLibrary({
 export function Attachments({
   post,
   update,
+  review,
   ...props
-}: Common & { post: Draft; update: (images: number[]) => void }) {
+}: Common & { post: Draft; update: (images: number[]) => void; review: (mediaPlan: ImagePlan) => void }) {
   const [open, set] = useState(false);
   const ids = post.images ?? [];
   const images = attached(props.desk, ids);
@@ -614,32 +620,8 @@ export function Attachments({
           </button>
         )}
       </div>
-      {images.map((m, i) => (
-        <div className="asset-line" key={m.id}>
-          <img src={url(m.id, "&size=thumb")} alt={m.alt} />
-          <small>{m.filename}</small>
-          {i > 0 && (
-            <button
-              type="button"
-              aria-label={"Move image " + (i + 1) + " earlier"}
-              onClick={() => {
-                const next = [...ids];
-                [next[i - 1], next[i]] = [next[i], next[i - 1]];
-                update(next);
-              }}
-            >
-              <ArrowLeft />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={"Detach image " + (i + 1)}
-            onClick={() => update(ids.filter((id) => id !== m.id))}
-          >
-            <X />
-          </button>
-        </div>
-      ))}
+      <ImageReviewFields images={images} plan={post.mediaPlan} platform={post.platform}
+        body={post.body} busy={props.busy} update={review} order={update} detach />
       {ids.length !== images.length && (
         <button type="button" onClick={() => update(images.map((m) => m.id))}>
           Remove unavailable images
@@ -660,19 +642,25 @@ export function Attachments({
     </div>
   );
 }
-export function PostImages({ images }: { images: Media[] }) {
+export function PostImages({ images,post }: { images: Media[]; post: Draft }) {
+  if (!images.length) return null;
   return (
     <>
-      {images.map((m) => (
-        <div key={m.id} className="review-image">
+      <small>{altDelivery(post.platform)}</small>
+      {images.map((m,i) => {
+        const value=reviewFor(m,post.mediaPlan);
+        const issue=reviewIssue(value,post.body);
+        return <div key={m.id} className="review-image">
+          <strong>Image {i+1} · {m.width} × {m.height} px {m.crop_of ? "· Crop of #"+m.crop_of : ""}</strong>
           <a href={url(m.id)} target="_blank" rel="noreferrer">
-            <img className="asset-full" alt={m.alt} src={url(m.id)} />
+            <img className="asset-full" alt={value.alt} src={url(m.id)} />
           </a>
-          {m.caption && <p>{m.caption}</p>}
-          <small>Alt text · {m.alt}</small>
+          <small>Alt text · <span dir="auto">{value.alt}</span></small>
+          <small>Rights · {value.rights}{value.credit && " · Credit: " + value.credit}</small>
+          {issue && <small className="photo-warning">{issue}</small>}
           <DownloadImage image={m} />
-        </div>
-      ))}
+        </div>;
+      })}
     </>
   );
 }

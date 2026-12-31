@@ -22,7 +22,7 @@ import {
   readImage,
   upload,
   changeImage,
-  setImages,
+  setImages, mediaPlan, checkMediaReview,
 } from "../../../lib/media-store";
 import {
   digest,
@@ -32,7 +32,7 @@ import {
 } from "../../../lib/password.mjs";
 import {
   canAdapt,
-  canReopenFacebookPost,
+  canReopenPost,
   canReopenFacebookReply,
   categories,
   platforms,
@@ -83,6 +83,7 @@ const url = z
 const draft = z.object({
   facebook_comment: z.string().regex(/^\d{1,32}:\d{1,32}(?:_\d{1,32})?:\d{1,32}(?:_\d{1,32})?$/).nullish(),
   images: z.array(assetId).max(4).optional(),
+  mediaPlan: mediaPlan.optional(),
   kind: z.enum(["Post", "Reply"]),
   platform: z.enum(platforms),
   station: z.string().min(1).max(80),
@@ -319,7 +320,7 @@ export async function GET(req: NextRequest) {
     if (req.nextUrl.searchParams.has("image"))
       return readImage(c, req.nextUrl.searchParams);
     const media = (
-      await c.query(`SELECT a.id,a.station,a.uploader,a.filename,a.caption,a.alt,a.format,a.width,a.height,a.bytes,a.uploaded,a.revision,m.name AS writer
+      await c.query(`SELECT a.id,a.station,a.crop_of,a.crop_rect,a.uploader,a.filename,a.caption,a.alt,a.format,a.width,a.height,a.bytes,a.uploaded,a.revision,m.name AS writer
       FROM media a JOIN members m ON m.id=a.uploader ORDER BY a.id DESC`)
     ).rows;
     const members = (
@@ -339,6 +340,11 @@ export async function GET(req: NextRequest) {
           to_char(job.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD"T"HH24:MI') AS schedule_at,
           job.updated AS schedule_updated,job.page_id AS schedule_page,
           owner.name AS schedule_admin,
+          COALESCE((SELECT jsonb_object_agg(a.media_id, jsonb_build_object(
+            'alt', COALESCE(a.version_alt,photo.alt), 'rights',a.rights,
+            'credit',a.credit, 'revision',photo.revision))
+            FROM item_media a JOIN media photo ON photo.id=a.media_id WHERE a.item=i.id),
+            '{}'::jsonb) AS "mediaPlan",
           ARRAY(SELECT media_id FROM item_media WHERE item=i.id ORDER BY position) AS images,
           to_char(p.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD"T"HH24:MI') AS due
           FROM items i JOIN members m ON m.id=i.author
@@ -1058,8 +1064,8 @@ export async function POST(req: NextRequest) {
             [...values, d.facebook_comment ?? null],
           )
         ).rows[0].id;
-        if (d.images?.length)
-          await setImages(c, id, d.kind, d.station, d.images);
+        if (d.images?.length || d.mediaPlan)
+          await setImages(c, id, d.kind, d.station, d.images ?? [], d.mediaPlan, me);
         return record(id, "drafted a " + d.kind.toLowerCase());
       }
       const id = integer.parse(input.id);
@@ -1073,7 +1079,7 @@ export async function POST(req: NextRequest) {
           409,
         );
       if (d.images !== undefined)
-        await setImages(c, id, d.kind, d.station, d.images);
+        await setImages(c, id, d.kind, d.station, d.images, d.mediaPlan, me);
       else if (
         (await c.query("SELECT 1 FROM item_media WHERE item=$1", [id])).rowCount
       )
@@ -1099,7 +1105,7 @@ export async function POST(req: NextRequest) {
           403,
         );
       const targets = z
-        .array(draft.pick({ platform: true, body: true }))
+        .array(draft.pick({ platform: true, body: true, images: true, mediaPlan: true }).strict())
         .min(1)
         .max(2)
         .parse(input.targets);
@@ -1108,6 +1114,13 @@ export async function POST(req: NextRequest) {
         targets.length + 1
       )
         throw new Problem("Select each new platform only once.");
+      const sourcePhotos = (await c.query(
+        `SELECT a.media_id AS id, m.revision, COALESCE(a.version_alt,m.alt) AS alt
+         FROM item_media a JOIN media m ON m.id=a.media_id
+         WHERE a.item=$1 ORDER BY position FOR SHARE OF a,m`, [id])).rows;
+      const originals = sourcePhotos.map(m => m.id);
+      const inherited = Object.fromEntries(sourcePhotos.map(m => [m.id,
+        {revision:m.revision, alt:m.alt, rights:"Pending" as const, credit:""}]));
       const group = row.version_group ?? id;
       if (!row.version_group)
         await c.query(
@@ -1136,10 +1149,10 @@ export async function POST(req: NextRequest) {
         );
         const nextId = created.rows[0].id;
         ids.push(nextId);
-        await c.query(
-          "INSERT INTO item_media(item,media_id,position) SELECT $1,media_id,position FROM item_media WHERE item=$2",
-          [nextId, id],
-        );
+        const order = target.images ?? originals;
+        if (order.length !== originals.length || order.some(k => !originals.includes(k)))
+          throw new Problem("A new version must start with this post’s images.",409);
+        await setImages(c,nextId,"Post",row.station,order,target.mediaPlan ?? inherited,me);
         await c.query(
           "INSERT INTO events(actor,item,action) VALUES($1,$2,$3)",
           [
@@ -1209,7 +1222,7 @@ export async function POST(req: NextRequest) {
       link = "";
     if (
       (action === "reopenReply" && canReopenFacebookReply(row, me)) ||
-      (action === "reopenPost" && canReopenFacebookPost(row, me))
+      (action === "reopenPost" && canReopenPost(row, me))
     ) {
       state = "Draft";
     } else if (action === "submit" && row.state === "Draft" && me.id === row.author) {
@@ -1217,6 +1230,7 @@ export async function POST(req: NextRequest) {
         throw new Problem(
           "Add a source link before submitting an official update.",
         );
+      if (row.kind === "Post") await checkMediaReview(c, row);
       state = "In review";
     } else if (
       ["approve", "return"].includes(action) &&
@@ -1227,6 +1241,7 @@ export async function POST(req: NextRequest) {
       if (action === "approve") {
         if (row.category === "Official update" && input.verified !== true)
           throw new Problem("Check the source before approving.");
+        if (row.kind === "Post") await checkMediaReview(c, row);
         state = "Approved";
       } else {
         note = z.string().trim().min(1).max(600).parse(input.note);
@@ -1259,7 +1274,7 @@ export async function POST(req: NextRequest) {
       id,
       (
         {
-          reopenPost: "withdrew approval to revise a Facebook post",
+          reopenPost: "withdrew approval to revise a post",
           reopenReply: "withdrew approval to revise a Facebook reply",
           submit: "submitted for review",
           approve: "approved",
