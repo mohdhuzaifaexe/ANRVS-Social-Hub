@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Unlink,
 } from "lucide-react";
+import { Instagram } from "./instagram";
 import { FacebookFeed } from "./facebook-feed";
 import type { Desk, Item, Draft } from "../lib/desk";
 
@@ -107,6 +108,7 @@ export function Accounts({
   }
   return (
     <div className="accounts-grid">
+      <Instagram desk={desk} open={open} busy={disabled || step !== "idle"} />
       <section className="panel facebook">
         <div className="account-header">
           <span className="fb-logo" aria-hidden="true">
@@ -419,10 +421,6 @@ export function Accounts({
       </section>
       <section className="panel account-other">
         <h2>Other platforms</h2>
-        <div>
-          <b>Instagram</b>
-          <small>Manual</small>
-        </div>
         <div>
           <b>X</b>
           <small>Manual</small>

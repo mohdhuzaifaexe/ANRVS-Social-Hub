@@ -229,3 +229,13 @@ ALTER TABLE item_media
   ADD COLUMN IF NOT EXISTS rights text NOT NULL DEFAULT 'Pending'
     CHECK (rights IN ('Pending','Team owned','Permission granted','Credit required')),
   ADD COLUMN IF NOT EXISTS credit text NOT NULL DEFAULT '';
+
+-- ANRVS-031. Separate, optional, read-only Instagram integration.
+CREATE TABLE IF NOT EXISTS instagram_connection (
+  slot integer PRIMARY KEY CHECK(slot=1),
+  revision integer NOT NULL DEFAULT 1,
+  snapshot jsonb,
+  secret bytea,
+  CHECK ((snapshot IS NULL) = (secret IS NULL))
+);
+INSERT INTO instagram_connection(slot) VALUES (1) ON CONFLICT DO NOTHING;

@@ -62,6 +62,20 @@ test(
       const result=await response.json();
       assert.deepEqual(Object.keys(result).sort(),["bytes","cutoff","history","images","invites","open","sessions","unresolved"]);
     });
+    await t.test("Instagram reads require admin access, stay off by default and never accept a publish action",async()=>{
+      const status=(cookie)=>fetch(base+"/api/hub?instagram=1",{headers:{cookie}});
+      assert.equal((await status("")).status,401);
+      for(const cookie of [viewer,creator,reviewer]) {
+        assert.equal((await status(cookie)).status,403);
+        await call(cookie,{action:"instagramFind",revision:1,mode:"off"},403);
+      }
+      const result=await status(admin);
+      assert.match(result.headers.get("cache-control"),/no-store/);
+      assert.deepEqual(await result.json(),{mode:"off",revision:1,snapshot:null});
+      await call(admin,{action:"instagramFind",revision:1,mode:"off"},403);
+      await call(admin,{action:"instagramPublish",revision:1,mode:"off"},400);
+      await call(admin,{action:"instagramFind",revision:1,mode:"sample"},409);
+    });
     await t.test("Page status is visible to teammates and management is admin-only", async () => {
       const state = (await call(viewer)).facebook;
       assert.equal(state.status, "Disconnected");
@@ -873,6 +887,14 @@ test(
             );
             await approve(insta, 7);
             assert.equal((await read(insta)).state, "Approved");
+            const manual = { action: "shared", id: insta, revision: 9, link: "https://www.instagram.com/p/demo_031/" };
+            await call(creator, { ...manual, revision: 8 }, 409);
+            await call(creator, { ...manual, link: "https://www.facebook.com/example" }, 400);
+            await call(creator, manual);
+            const recorded = await read(insta);
+            assert.equal(recorded.state, "Shared");
+            assert.equal(recorded.permalink, manual.link);
+            await call(creator, manual, 409);
             assert.deepEqual([await read(source), await read(short)], before);
           },
         );

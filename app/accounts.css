@@ -434,3 +434,59 @@
 .fb-queue details button + button {
   margin-top: 6px;
 }
+
+.accounts-grid .ig-panel {
+  grid-column: 1/-1;
+  gap: 15px;
+}
+.ig-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  background: linear-gradient(145deg,#7038af,#c23864 63%,#d66032);
+  color: #fff;
+  border-radius: 14px;
+}
+.ig-icon svg { width: 26px; height: 26px; }
+.ig-choice, .ig-choice label, .ig-body, .ig-comments {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+}
+.ig-choice {
+  background: var(--quiet);
+  padding: 16px;
+  border-radius: 12px;
+}
+.ig-choice select { max-width: 100%; width: min(100%,400px); }
+.ig-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(290px,100%),1fr));
+  align-items: start;
+  gap: 16px;
+}
+.ig-card:only-child { max-width: 500px; }
+.ig-card {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.ig-art, .ig-missing {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 312/210;
+  object-fit: contain;
+  background: var(--quiet);
+}
+.ig-body { padding: 15px; }
+.ig-body button { justify-content: center; }
+.ig-comments > div, .ig-manual {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.ig-manual summary { cursor: pointer; font-weight: 600; color: var(--green); }
+.ig-manual p, .ig-manual button { margin-top: 10px; }
+.ig-panel [role="alert"] { color: #b23434; }
+[data-theme="night"] .ig-panel [role="alert"] { color: #ffa39d; }
