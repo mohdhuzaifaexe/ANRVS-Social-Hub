@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, RefreshCw, PenLine } from "lucide-react";
-import { spam as isSpam } from "../lib/inbox";
+import { attribution } from "../lib/analytics";
+import { replyStations, spam as isSpam } from "../lib/inbox";
 import { analyzeComment } from "../lib/assistant";
 import {
   facebookCommentLink,
@@ -232,6 +233,7 @@ export function FacebookInbox({
       .filter((i) => i.facebook_comment)
       .map((i) => [i.facebook_comment, i]),
   );
+  const postMatch = attribution(post, fb.page_id!, desk.items, desk.directory);
   const rows = (thread?.comments ?? []).map((comment) => {
     const key = [fb.page_id, post.id, comment.id].join(":");
     const item = linked.get(key);
@@ -613,10 +615,11 @@ export function FacebookInbox({
                             )
                           )
                             return;
+                          const { keys } = replyStations(comment.text, postMatch, desk.directory, attribution);
                           compose({
                             kind: "Reply",
                             platform: "Facebook",
-                            station: "",
+                            station: keys.length === 1 ? keys[0] : "",
                             title: "Facebook reply · " + stamp(comment.created),
                             incoming: comment.text,
                             body:

@@ -243,3 +243,27 @@ test("specific Hindi facility suggestions for Hinglish complaints preserve priva
   assert.equal(analyzeComment("lift band nahi hai").tone, "Neutral");
   assert.equal(analyzeComment("ATVM band h PNR 9876543210").intent, "Privacy");
 });
+
+test("train service support in Hindi and Hinglish stays distinct from questions or denials", () => {
+  for (const text of ["Bahut jaruri hai train", "Train bahut zaroori hai", "ट्रेन बहुत जरूरी है"]) {
+    const result = analyzeComment(text);
+    assert.equal(result.intent, "Train service support", text);
+    assert.equal(result.tone, "Supportive");
+    assert.match(result.reply, /ट्रेन.*समर्थन/);
+    assert.doesNotMatch(result.reply, /टांडा|मंज़ूरी|क्या सुधार/);
+  }
+  for (const text of ["train jaruri nahi hai", "ट्रेन जरूरी है क्या?", "train jaruri hai kab chalegi", "train jaruri hai PNR 1234567890", "train me pani jaruri hai"])
+    assert.notEqual(analyzeComment(text).intent, "Train service support");
+});
+
+test("a survey mentioned in the past prompts verification without asserting a result", () => {
+  for (const text of ["अकबर पुर जंक्शन से बसखारी आजमगढ़ का सर्वे हुआ थ", "Akbarpur se Baskhari Azamgarh ka survey hua tha"]) {
+    const info = analyzeComment(text);
+    assert.equal(info.intent, "Survey report");
+    assert.ok(info.evidence && !info.question);
+    assert.match(info.reply, /अकबरपुर–बसखारी–आजमगढ़.*वर्ष/);
+    assert.doesNotMatch(info.reply, /सर्वे हुआ|मंज़ूरी|टांडा/);
+  }
+  assert.notEqual(analyzeComment("सर्वे कब हुआ था?").intent, "Survey report");
+  assert.notEqual(analyzeComment("सर्वे हुआ नहीं है").intent, "Survey report");
+});

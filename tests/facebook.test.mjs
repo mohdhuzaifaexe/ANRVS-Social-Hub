@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import {
   facebookAction,
+  manageInbox,
   sendFacebookReply,
   publishFacebookPost,
   postPageReply,
@@ -22,7 +23,7 @@ const input = {
 };
 const page = { id: input.pageId, name: "Samiti" };
 function store() {
-  const row = { revision: 1, page_id: null, secret: null };
+  const row = { revision: 1, page_id: null, secret: null, profile_version: 0, profile_match:null };
   const events = [];
   return {
     row,
@@ -42,7 +43,7 @@ function store() {
       if (sql.startsWith("SELECT *")) return { rows: [row] };
       if (sql.startsWith("SELECT page_id")) {
         assert.ok(!sql.includes("secret"));
-        const { secret, analytics, ...visible } = row;
+        const { secret, analytics, profile_match, profile_version, ...visible } = row;
         return { rows: [visible] };
       }
       if (sql.startsWith("INSERT INTO events")) events.push(values[1]);
@@ -50,6 +51,11 @@ function store() {
         if (sql.includes("SET comment_threads=")) {
           row.comment_threads ??= {};
           row.comment_threads[values[0]] = JSON.parse(values[1]);
+          return;
+        }
+        if (sql.includes("SET profile_match=")) {
+          row.profile_match = values[0];
+          row.profile_version++;
           return;
         }
         row.revision++;
@@ -555,7 +561,7 @@ function importThread(db, response, overrides = {}) {
     (path, fields, bearer) => {
       if (path === "me") return directGraph(path, fields, bearer);
       assert.equal(path, original.id + "/comments");
-      assert.equal(fields, "id,message,created_time");
+      assert.ok(["id,message,created_time,from{id}", "id,message,created_time"].includes(fields));
       assert.equal(bearer, access);
       return response();
     },
@@ -1735,4 +1741,75 @@ test("denied and rate limited batches stop without replacing the last good check
     );
     assert.deepEqual(db.row.comment_threads, prior);
   }
+});
+
+test("self detection uses exact IDs only and omits matched bodies and raw actors", async () => {
+  const db = await commentStore();
+  const raw = { ...message, from: page, message: "own text" };
+  await importThread(db, () => ({
+    data: [raw, {...raw, from: null}, {...message,id:"987_2",from:{name:page.name,id:"88888888888"}},
+      {...message,id:"987_3",from:{id:55}}, {...message,id:"987_4",from:null}],
+  }));
+  const thread = () => db.row.comment_threads[original.id];
+  assert.equal(thread().comments[0].own,"Page");
+  assert.equal(thread().comments[1].own,undefined);
+  assert.equal(thread().comments[2].authorUnknown,true);
+  assert.equal(thread().comments[3].authorUnknown,true);
+  assert.doesNotMatch(JSON.stringify(thread()),/own text|88888888888|Samiti/);
+  await importThread(db, () => ({data:[message]}));
+  assert.equal(thread().comments[0].own,"Page");
+  await assert.rejects(checkComment(db, [page.id, original.id, message.id].join(":"),message.message), {status:409});
+  await assert.rejects(probe(db, () => assert.fail()), {status:409});
+});
+
+test("verified profile link is optional, scoped to a manager and keeps the Page token intact", async () => {
+  const db = await commentStore();
+  const actor = "171717171717";
+  const before = db.row.secret;
+  const request = { action:"facebookLinkProfile", token, pageId:page.id, revision:db.row.revision, version:0 };
+  const provider = (path,fields,bearer) =>
+    path==="me" && fields==="id" && bearer===token ? {id:actor} : directGraph(path,fields,bearer);
+  await assert.rejects(facebookAction(db, {...admin, role:"Reviewer"},request,()=>assert.fail()),{status:403});
+  await assert.rejects(facebookAction(db,admin,request,()=>({...page,id:"43"})),{status:409});
+  await facebookAction(db,admin,request,provider);
+  assert.match(db.row.profile_match,/^[a-f0-9]{64}$/);
+  assert.deepEqual(db.row.secret,before);
+  await assert.rejects(facebookAction(db,admin,request,()=>assert.fail()),{status:409});
+  const load = () => ({data:[{...message,from:{id:actor},message:"profile text"}]});
+  await importThread(db,load);
+  assert.equal(db.row.comment_threads[original.id].comments[0].own,"Profile");
+  assert.doesNotMatch(JSON.stringify([db.row,db.events]),/171717171717|temporary-token-for-test|profile text/);
+  await facebookAction(db,admin,{action:"facebookUnlinkProfile",pageId:page.id,revision:db.row.revision,version:1},()=>assert.fail());
+  assert.equal(db.row.profile_match,null);
+  await importThread(db,load);
+  assert.equal(db.row.comment_threads[original.id].comments[0].own,undefined);
+});
+
+test("manually hiding is admin only, reversible and survives a comment sync", async () => {
+  const db = await commentStore();
+  await importThread(db,()=>({data:[message]}));
+  const thread = () => db.row.comment_threads[original.id];
+  const cmd = { action:"facebookOwnComment", pageId:page.id, revision:db.row.revision,
+    postId:original.id, commentId:message.id, version:0, synced:thread().synced, hide:true };
+  for (const role of ["Viewer","Creator","Reviewer"])
+    await assert.rejects(manageInbox(db,{...admin,role},cmd),{status:403});
+  await manageInbox(db,admin,cmd);
+  await assert.rejects(manageInbox(db,admin,cmd),{status:409});
+  await importThread(db,()=>({data:[message]}));
+  assert.equal(thread().comments[0].own,"Manual");
+  await assert.rejects(checkComment(db,[page.id,original.id,message.id].join(":"),message.message),{status:409});
+  await manageInbox(db,admin,{...cmd,synced:thread().synced,hide:false,version:1});
+  assert.equal(thread().comments[0].own,undefined);
+  assert.equal(thread().comments[0].text,message.message);
+});
+
+test("saved hidden comments and fresh Page matches prevent direct replies",async () => {
+  const f = await delivery();
+  f.live.from=page;
+  await assert.rejects(f.run(),{status:409});
+  assert.equal(f.writes.length,0);
+  delete f.live.from;
+  f.db.row.comment_threads[original.id].comments[0].own="Manual";
+  await assert.rejects(f.run(),{status:409});
+  assert.equal(f.writes.length,0);
 });

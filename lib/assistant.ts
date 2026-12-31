@@ -457,6 +457,33 @@ export function analyzeComment(input: string) {
   const evidence = doubt || proof || claim;
   const stop =
     /ठहराव|स्टॉपेज|रुकेगी|\b(?:stoppage|halt|rukegi|th[ae](?:ha?)?raa?[wvo])\b/iu.test(c);
+  // Mentioning a past survey is different from asking for an approval date.
+  // Keep route wording fixed and ask for evidence instead of confirming the claim.
+  const pastSurvey = /सर्वे(?:क्षण)? (?:हो चुका|हुआ|हुवा|किया गया)|\bsurvey (?:hua|huwa|ho chuka|kiya gaya|was done)\b/iu.test(c);
+  const denied = /नहीं|नही|विरोध|मत करो|ज़रूरी नहीं|\b(?:na|nahi|nahin|nhi|not|against|never|no)\b/iu.test(c);
+  if (pastSurvey && !denied && !timing && !asks && !doubt && !proof && !complaint && !claim) {
+    const route =
+      /अकबर ?पुर|\bakbar ?pur\b/iu.test(c) &&
+      /बसखारी|बासखारी|\bbaskh?ari\b/iu.test(c) &&
+      /आजमगढ|आज़मगढ|\bazamgarh\b/iu.test(c);
+    return {
+      tone: "Neutral", intent: "Survey report", question: false, evidence: true,
+      sensitive, multiple: false,
+      reply: (route ? "अकबरपुर–बसखारी–आजमगढ़ मार्ग के " : "") +
+        "सर्वे का ज़िक्र करने के लिए धन्यवाद। क्या आप सर्वे का वर्ष या रेलवे के किसी पत्र का संदर्भ साझा कर सकते हैं? इससे जानकारी की पुष्टि करने में मदद मिलेगी।",
+    };
+  }
+  const trainNeed =
+    /ट्रेन|यात्री गाड़ी|रेल सेवा|\b(?:trains?|tren|rail service)\b/iu.test(c) &&
+    /ज़रूरी|जरूरी|जरुरी|ज़रूरत|जरूरत|आवश्यक|\b(?:[jz]a?r(?:u+|oo)r(?:i|ee|at)|needed|necessary)\b/iu.test(c);
+  if (trainNeed && !denied && !stop && !question && !evidence && !complaint &&
+      !/पानी|टिकट|कोच|सफाई|लिफ्ट|शौचालय|\b(?:water|ticket|coach|lift|toilet|pani|paani)\b/iu.test(c)) {
+    return {
+      tone: "Supportive", intent: "Train service support", sensitive,
+      question: false, evidence: false, multiple: false,
+      reply: "यात्री ट्रेन की मांग का समर्थन करने के लिए धन्यवाद। 🙏 आपके लिए किस रूट पर और किस समय ट्रेन सबसे उपयोगी होगी?",
+    };
+  }
   // Keep requests distinct from announcements, denials and questions about dates.
   const wantsStop =
     stop && !evidence && !question && !approval && !complaint &&

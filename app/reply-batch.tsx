@@ -185,6 +185,11 @@ export function ReplyBatch({ rows, desk, close, saved }: Props) {
                 {row.post.text.length > 135 ? "…" : ""}
               </small>
               <blockquote dir="auto">{row.comment.text}</blockquote>
+              <small className={row.changed ? "fb-warning" : undefined}>
+                {row.stationHint}
+                {row.comment.authorUnknown !== false &&
+                  " Author ID unavailable. Check the original before replying."}
+              </small>
               {member && (
                 <small>
                   Assigned to {member.name} · Saving makes you the writer.

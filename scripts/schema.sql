@@ -182,3 +182,8 @@ CREATE INDEX IF NOT EXISTS facebook_schedule_history ON facebook_schedules(item,
 -- No additional copy of Facebook messages or authors is retained.
 ALTER TABLE facebook_connection ADD COLUMN IF NOT EXISTS inbox_seq integer NOT NULL DEFAULT 0;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS facebook_seen integer NOT NULL DEFAULT 0;
+
+-- Optional local comparison key for one verified Page manager. No user token.
+ALTER TABLE facebook_connection
+ ADD COLUMN IF NOT EXISTS profile_match text,
+ ADD COLUMN IF NOT EXISTS profile_version integer NOT NULL DEFAULT 0;

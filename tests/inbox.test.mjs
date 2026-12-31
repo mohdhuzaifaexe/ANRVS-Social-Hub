@@ -452,3 +452,31 @@ test("private details cannot be included in a batch reply", () => {
     assert.ok(privateReply(text));
   assert.ok(!privateReply("कृपया ट्रेन 12591 की दिशा बताएं।"));
 });
+
+test("station mentions in a comment override its parent without changing post labels", () => {
+  const { desk, data, rows } = setup();
+  desk.directory = [...directory, {station:"Akbarpur Junction", name:"Akbarpur Junction", hindi:"अकबरपुर जंक्शन"}];
+  data.tags["88_2"].stations = ["Tanda"];
+  const c = {...comments[2], text:"अकबर पुर जंक्शन से बसखारी आजमगढ़ का सर्वे हुआ थ"};
+  data.threads["88_2"].comments = [c];
+  assert.deepEqual(rows()[0].keys, ["Akbarpur Junction"]);
+  assert.equal(rows()[0].changed, true);
+  assert.deepEqual(data.tags["88_2"].stations, ["Tanda"]);
+  c.text = "Akbarpur to Malipur";
+  assert.equal(rows()[0].keys.length, 2);
+  c.text = "Bahut jaruri hai train";
+  assert.deepEqual(rows()[0].keys, ["Tanda"]);
+  assert.match(batchSuggestion(rows()[0]), /ट्रेन.*समर्थन/);
+});
+
+test("own comments stay out of all inbox rows and batch selection", () => {
+  const {data, rows} = setup();
+  for (const own of ["Page", "Profile", "Manual"]) {
+    const self = {...comments[2], own, replyCheck: {found:false, complete:true, checked:new Date().toISOString()}};
+    data.threads["88_2"].comments = [self];
+    assert.equal(rows().length, 2);
+    assert.equal(responseStats(rows()).pending, 2);
+    assert.equal(batchEligible(self, Date.now()), false);
+    assert.ok(rows().every(r => !r.unread));
+  }
+});

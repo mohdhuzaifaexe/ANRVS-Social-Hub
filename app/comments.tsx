@@ -125,6 +125,7 @@ export function Comments({
       snapshot ? inboxRows(desk, snapshot, attribution, analyzeComment) : [],
     [desk, snapshot],
   );
+  const unidentified = rows.filter((r) => r.comment.authorUnknown !== false).length;
   const members = desk.members.filter((m) => m.active && m.role !== "Viewer");
   const names = new Map(desk.directory.map((s) => [s.station, s.name]));
   const posts = snapshot?.posts ?? [];
@@ -335,7 +336,14 @@ export function Comments({
           message(
             action === "facebookInboxSeen"
               ? "Marked all loaded comments as read for you."
-              : "Assignment saved.",
+              : action === "facebookOwnComment"
+                ? extra.hide
+                  ? "Hidden from the team inbox. Restore under Own comments."
+                  : "Comment restored."
+                : action === "facebookLinkProfile" ||
+                    action === "facebookUnlinkProfile"
+                  ? "Profile setting saved. Sync comments on all feed posts to update matches."
+                  : "Assignment saved.",
           );
           if (action === "facebookInboxSeen" && filter === "New") choose("All");
         }
@@ -500,6 +508,117 @@ export function Comments({
             : "A local admin can sync comments."}{" "}
           New means newly imported since you marked this inbox as read.
         </small>
+        <details className="ci-own">
+          <summary>
+            Own comments ·{" "}
+            {snapshot.counts.Page +
+              snapshot.counts.Profile +
+              snapshot.counts.Manual}{" "}
+            hidden
+            {unidentified > 0 && " · " + unidentified + " without an author ID"}
+          </summary>
+          <div className="ci-own-body">
+            <small>
+              Hidden from the team inbox · Page {snapshot.counts.Page} · Linked
+              profile {snapshot.counts.Profile} · Manually hidden{" "}
+              {snapshot.counts.Manual}. Sync comments to check older imports.
+              Missing or different IDs can leave your own comments visible.
+              Check View comment if unsure. Facebook posts and replies are
+              unchanged.
+            </small>
+            {canSync &&
+              (snapshot.linked ? (
+                <div className="ci-actions">
+                  <strong>Personal profile linked</strong>
+                  <button
+                    disabled={locked}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "Stop matching the linked profile for this team? Sync comments again after unlinking.",
+                        )
+                      )
+                        void run("facebookUnlinkProfile", {
+                          version: snapshot.version,
+                        });
+                    }}
+                  >
+                    Unlink profile
+                  </button>
+                </div>
+              ) : (
+                <form
+                  className="ci-own-body"
+                  autoComplete="off"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (locked) return;
+                    const form = e.currentTarget;
+                    const token = String(
+                      new FormData(form).get("token") ?? "",
+                    ).trim();
+                    form.reset();
+                    if (token)
+                      void run("facebookLinkProfile", {
+                        token,
+                        version: snapshot.version,
+                      });
+                  }}
+                >
+                  <strong>Also hide my personal comments</strong>
+                  <small>
+                    Optional · Link one Page manager using a temporary Facebook
+                    user token from the same app. The Hub verifies Page access
+                    and stores a local comparison key, never the user token.
+                    This applies to the whole team. It does not reconnect the
+                    Page or cancel schedules.
+                  </small>
+                  <div className="ci-actions">
+                    <input
+                      type="password"
+                      name="token"
+                      autoComplete="off"
+                      required
+                      minLength={10}
+                      maxLength={16384}
+                      placeholder="Temporary user access token"
+                      aria-label="Personal profile user token"
+                      disabled={locked}
+                    />
+                    <button disabled={locked} type="submit">
+                      Link my profile
+                    </button>
+                  </div>
+                </form>
+              ))}
+            {canSync &&
+              snapshot.manual.map(({ created, ...entry }) => {
+                const key = [fb.page_id, entry.postId, entry.commentId].join(
+                  ":",
+                );
+                return (
+                  <div className="ci-actions" key={key}>
+                    <small>{stamp(created)}</small>
+                    <a
+                      href={facebookCommentLink(key)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      View on Facebook ↗
+                    </a>
+                    <button
+                      disabled={locked}
+                      onClick={() =>
+                        run("facebookOwnComment", { ...entry, hide: false })
+                      }
+                    >
+                      Restore comment
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+        </details>
         {canSync && rows.length > 0 && (
           <div className="ci-checks">
             <div>
@@ -750,8 +869,8 @@ export function Comments({
             a Page reply was detected separately. Open a thread to check for
             existing replies. Pending comments may already have a reply on
             Facebook. Response time uses the comment date and direct Hub receipt
-            only. Topic and tone labels are estimates. Station labels come from
-            the post.
+            only. Topic and tone labels are estimates. Station suggestions use
+            the comment first, then the post if there is no match.
           </p>
         </details>
         {!visible.length && (
@@ -823,7 +942,10 @@ export function Comments({
                     </small>
                   )}
                 </div>
-                <small>{stamp(comment.created)}</small>
+                <small>
+                  {comment.authorUnknown !== false && "Author ID unavailable · "}
+                  {stamp(comment.created)}
+                </small>
               </div>
               <p dir="auto">
                 {comment.text || "No text available. Check the original."}
@@ -873,6 +995,9 @@ export function Comments({
                   The original has changed. Check it before using the saved
                   reply.
                 </small>
+              )}
+              {r.changed && (
+                <small className="fb-warning">{r.stationHint}</small>
               )}
               <div className="ci-parent">
                 <small>
@@ -934,6 +1059,31 @@ export function Comments({
                   >
                     View comment <ExternalLink size={13} />
                   </a>
+                  {canSync && (
+                    <button
+                      disabled={locked}
+                      onClick={() => {
+                        if (
+                          !confirm(
+                            "Hide this as your own comment for the whole team? It stays on Facebook. Existing drafts are kept.",
+                          )
+                        )
+                          return;
+                        pickRows((previous) =>
+                          previous.filter((k) => k !== key),
+                        );
+                        void run("facebookOwnComment", {
+                          postId: p.id,
+                          commentId: comment.id,
+                          synced: r.synced,
+                          version: comment.assignmentVersion ?? 0,
+                          hide: true,
+                        });
+                      }}
+                    >
+                      Hide as mine
+                    </button>
+                  )}
                   <button
                     disabled={locked}
                     onClick={() => thread({ id: p.id, key })}

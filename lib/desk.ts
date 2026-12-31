@@ -160,6 +160,8 @@ export type Entry = {
   document_date: string | null;
 };
 export type FacebookComment = {
+  own?: "Page" | "Profile" | "Manual";
+  authorUnknown?: boolean;
   arrival?: number;
   assignee?: number | null;
   assignmentVersion?: number;

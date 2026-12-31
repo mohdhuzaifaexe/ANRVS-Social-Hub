@@ -300,3 +300,26 @@
     overflow: visible;
   }
 }
+
+.ci-own {
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--quiet);
+  border-radius: 10px;
+}
+.ci-own summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+}
+.ci-own-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+.ci-own input {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 420px;
+}

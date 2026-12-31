@@ -3,12 +3,52 @@ import type { PostLabel, attribution } from "./analytics";
 import type { analyzeComment } from "./assistant";
 
 export type Snapshot = {
+  linked: boolean;
+  version: number;
+  counts: { Page: number; Profile: number; Manual: number };
+  manual: {
+    postId: string;
+    commentId: string;
+    version: number;
+    synced: string;
+    created: string;
+  }[];
   posts: FacebookPost[];
   threads: Record<string, CommentThread>;
   tags: Record<string, PostLabel> | null;
   sequence: number;
   seen: number;
 };
+// A comment can discuss a different route than its parent. Matching the text
+// against an empty item list prevents a Hub post link from overriding it.
+export function replyStations(
+  text: string,
+  postMatch: { keys: string[]; basis: string },
+  directory: Desk["directory"],
+  match: typeof attribution,
+) {
+  const found = match({ id: "", link: "", text }, "", [], directory);
+  const useComment = found.keys.length > 0 || found.basis === "Ambiguous name";
+  const keys = useComment ? found.keys : postMatch.keys;
+  const changed =
+    useComment &&
+    postMatch.keys.length > 0 &&
+    (keys.length !== postMatch.keys.length ||
+      keys.some((k) => !postMatch.keys.includes(k)));
+  return {
+    keys,
+    changed,
+    basis: useComment ? "Comment" : "Post · " + postMatch.basis,
+    stationHint: changed
+      ? "The comment mentions a different station or route than the post. Check the station."
+      : useComment
+        ? keys.length === 1
+          ? "Station suggested from the comment."
+          : "Multiple or ambiguous stations. Choose one."
+        : "No station identified in the comment. Check the post before choosing.",
+  };
+}
+
 export function inboxRows(
   desk: Desk,
   data: Snapshot,
@@ -41,6 +81,7 @@ export function inboxRows(
         : match(post, page, desk.items, desk.directory);
       const keys = stations.keys.filter((k) => known.has(k));
       return thread.comments.flatMap((comment) => {
+        if (comment.own) return [];
         const key = [page, post.id, comment.id].join(":");
         if (distinct.has(key)) return [];
         distinct.add(key);
@@ -62,8 +103,12 @@ export function inboxRows(
             comment,
             post,
             item,
-            keys,
-            basis: stations.basis,
+            ...replyStations(
+              comment.text,
+              { keys, basis: stations.basis },
+              desk.directory,
+              match,
+            ),
             analysis,
             negative,
             complaint,
@@ -266,6 +311,7 @@ export const batchBodyLimit = 1200;
 // Batch preparation never creates follow-ups. The single-thread flow remains
 // available for uncertain, sensitive or previously answered comments.
 export function batchEligible(comment: InboxRow["comment"], now: number) {
+  if (comment.own) return false;
   const check = comment.replyCheck;
   if (!check || check.found !== false || check.complete !== true) return false;
   const age = now - Date.parse(check.checked);

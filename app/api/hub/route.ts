@@ -382,7 +382,7 @@ export async function GET(req: NextRequest) {
          CROSS JOIN members m CROSS JOIN LATERAL jsonb_each(f.comment_threads) t
          CROSS JOIN LATERAL jsonb_array_elements(t.value->'comments') e
          WHERE f.slot=1 AND f.page_id IS NOT NULL AND m.id=$1
-         AND (e.value->>'arrival')::int > m.facebook_seen`, [me.id]
+         AND NOT (e.value ? 'own') AND (e.value->>'arrival')::int > m.facebook_seen`, [me.id]
       )).rows[0].total,
       schedules: (await c.query(`SELECT s.id,s.item,s.status,s.note,m.name AS actor,
         to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
@@ -628,7 +628,7 @@ export async function POST(req: NextRequest) {
           403,
         );
       if (action === "facebookDraftBatch") return draftBatch(c, me, input);
-      if (action === "facebookInboxSeen" || action === "facebookAssignComment")
+      if (action === "facebookInboxSeen" || action === "facebookAssignComment" || action === "facebookOwnComment")
         return json(await manageInbox(c, me, input));
       if (
         action === "facebookSchedulePost" ||

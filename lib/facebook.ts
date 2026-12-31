@@ -526,10 +526,24 @@ function containsContact(text: string) {
   );
 }
 
+// Compare in memory only. Do not persist an actor ID, name or per-visitor hash.
+const actorField = z.object({ id: idSchema }).catch({ id: "" }).optional();
+function profileKey(page: string, profile: string) {
+  return createHmac("sha256", key())
+    .update("inbox-profile:" + page + ":" + profile)
+    .digest("hex");
+}
+function selfMatch(page: string, profile: string | null, actor?: string) {
+  if (!actor) return;
+  if (actor === page) return "Page" as const;
+  if (profile && profileKey(page, actor) === profile) return "Profile" as const;
+}
+
 const commentList = z.object({
   data: z
     .array(
       z.object({
+        from: actorField,
         id: postId,
         message: z.string().max(100000).nullish(),
         created_time: z.union([z.string(), z.number()]),
@@ -538,8 +552,10 @@ const commentList = z.object({
     .max(50),
 });
 
-// Never request authors, attachments, reactions or replies. Ignore all paging URLs.
+// Only request the actor ID for comparison. Ignore all paging URLs.
 async function readComments(
+  page: string,
+  profile: string | null,
   post: string,
   access: string,
   read: ReadGraph,
@@ -547,12 +563,15 @@ async function readComments(
 ) {
   let body: unknown;
   try {
-    body = await read(
-      post + "/comments",
-      "id,message,created_time",
-      access,
-      deadline,
-    );
+    const path = post + "/comments";
+    const fields = "id,message,created_time";
+    try {
+      body = await read(path, fields + ",from{id}", access, deadline);
+    } catch (error) {
+      // Some connections allow the comment body but not the extra field.
+      if (!(error instanceof PageError) || error.status !== 403) throw error;
+      body = await read(path, fields, access, deadline);
+    }
   } catch (e) {
     if (!(e instanceof PageError)) throw e;
     if (e.status === 403)
@@ -582,12 +601,15 @@ async function readComments(
     // Conservative whole-message suppression, before writing any text to the DB.
     const hidden = containsContact(text);
     const truncated = !hidden && text.length > 3000;
-    const comment = {
+    const actor = row.from?.id;
+    const own = selfMatch(page, profile, actor) ?? unique.get(row.id)?.own;
+    const comment: FacebookComment = {
+      ...(own ? { own } : { authorUnknown: !actor }),
       id: row.id,
       created: created.toISOString(),
       hidden,
       truncated,
-      text: hidden
+      text: own ? "" : hidden
         ? "[Possible phone, PNR or email hidden]"
         : truncated
           ? text.slice(0, 2999).replace(/[\uD800-\uDBFF]$/, "") + "…"
@@ -601,6 +623,10 @@ async function readComments(
   );
 }
 
+function visibleThread(thread: CommentThread) {
+  return { synced: thread.synced, comments: thread.comments.filter((c) => !c.own) };
+}
+
 // Local inbox operations never need the Page credential.
 export async function inboxSnapshot(
   c: PoolClient,
@@ -609,6 +635,7 @@ export async function inboxSnapshot(
 ) {
   const { rows } = await c.query(
     `SELECT f.feed AS posts, f.comment_threads AS threads,
+      f.profile_match IS NOT NULL AS linked, f.profile_version AS version,
       f.analytics->'tags' AS tags, f.inbox_seq AS sequence, m.facebook_seen AS seen
     FROM facebook_connection f CROSS JOIN members m
     WHERE f.slot=1 AND f.page_id IS NOT NULL AND f.revision::text=$1 AND m.id=$2`,
@@ -616,7 +643,21 @@ export async function inboxSnapshot(
   );
   if (!rows.length)
     throw new PageError("Feed changed. Refresh the workspace.", 409);
-  return rows[0];
+  const { threads, linked, version, ...rest } = rows[0];
+  const counts = { Page: 0, Profile: 0, Manual: 0 };
+  const manual = [];
+  const visible: Record<string, CommentThread> = {};
+  for (const [post, thread] of Object.entries(threads as Record<string, CommentThread>)) {
+    visible[post] = visibleThread(thread);
+    for (const entry of thread.comments) {
+      if (!entry.own) continue;
+      counts[entry.own]++;
+      if (entry.own === "Manual" && me.role === "Admin")
+        manual.push({ postId: post, commentId: entry.id, synced: thread.synced,
+          version: entry.assignmentVersion ?? 0, created: entry.created });
+    }
+  }
+  return { ...rest, threads: visible, counts, manual, linked, version };
 }
 
 const inboxBase = z.object({
@@ -624,6 +665,11 @@ const inboxBase = z.object({
   revision: z.number().int().positive(),
 });
 const inboxCommand = z.discriminatedUnion("action", [
+  inboxBase.extend({
+    action: z.literal("facebookOwnComment"),
+    postId, commentId: postId, synced: z.string().max(40),
+    version: z.number().int().nonnegative(), hide: z.boolean(),
+  }).strict(),
   inboxBase
     .extend({
       action: z.literal("facebookInboxSeen"),
@@ -656,7 +702,9 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
   }
   if (!["Admin", "Reviewer"].includes(me.role))
     throw new PageError("Only admins and reviewers can assign comments.", 403);
-  const { postId: post, assignee } = cmd;
+  if (cmd.action === "facebookOwnComment" && me.role !== "Admin")
+    throw new PageError("Only admins can change hidden comments.", 403);
+  const { postId: post } = cmd;
   // Use the same row lock as sync, reply checks, Page disconnect and direct sends.
   const thread: CommentThread | undefined = (
     await c.query(
@@ -677,16 +725,26 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
       409,
     );
   let action = "cleared a Facebook comment assignment";
-  if (assignee !== null) {
-    const { rows } = await c.query(
-      "SELECT name FROM members WHERE id=$1 AND active AND role<>'Viewer' FOR SHARE",
-      [assignee],
-    );
-    if (!rows.length)
-      throw new PageError("Choose an active teammate with write access.", 409);
-    action = "assigned a Facebook comment to " + rows[0].name;
+  if (cmd.action === "facebookOwnComment") {
+    if (cmd.hide ? !!target.own : target.own !== "Manual")
+      throw new PageError("Comment visibility changed. Refresh the inbox.", 409);
+    if (cmd.hide) target.own = "Manual";
+    else delete target.own;
+    action = cmd.hide ? "hid an own comment in the team inbox" : "restored a hidden comment";
+  } else {
+    if (target.own) throw new PageError("Comment is hidden.", 409);
+    const { assignee } = cmd;
+    if (assignee !== null) {
+      const { rows } = await c.query(
+        "SELECT name FROM members WHERE id=$1 AND active AND role<>'Viewer' FOR SHARE",
+        [assignee],
+      );
+      if (!rows.length)
+        throw new PageError("Choose an active teammate with write access.", 409);
+      action = "assigned a Facebook comment to " + rows[0].name;
+    }
+    target.assignee = assignee;
   }
-  target.assignee = assignee;
   target.assignmentVersion = cmd.version + 1;
   await c.query(
     "UPDATE facebook_connection SET comment_threads=jsonb_set(comment_threads,ARRAY[$1::text],$2::jsonb) WHERE slot=1",
@@ -696,7 +754,7 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
     me.id,
     action,
   ]);
-  return { assigned: true };
+  return cmd.action === "facebookOwnComment" ? { hidden: cmd.hide } : { assigned: true };
 }
 
 export async function savedComments(
@@ -713,7 +771,7 @@ export async function savedComments(
       "Post or connection changed. Refresh the workspace.",
       409,
     );
-  return { thread: rows[0].thread as CommentThread | null };
+  return { thread: rows[0].thread ? visibleThread(rows[0].thread) : null };
 }
 
 export async function checkComment(
@@ -728,7 +786,7 @@ export async function checkComment(
   );
   const thread: CommentThread | undefined = rows[0]?.thread;
   const original = thread?.comments.find((row) => row.id === comment);
-  if (!original?.text || original.text !== incoming)
+  if (!original?.text || original.own || original.text !== incoming)
     throw new PageError(
       "Comment changed or unavailable. Refresh and check the original before replying.",
       409,
@@ -760,6 +818,8 @@ export async function facebookAction(
     Date.now() + (input.action === "facebookAnalytics" ? 25000 : 12000);
   const action = z
     .enum([
+      "facebookLinkProfile",
+      "facebookUnlinkProfile",
       "facebookFind",
       "facebookFindById",
       "facebookConnectById",
@@ -815,6 +875,28 @@ export async function facebookAction(
       label,
     ]);
   };
+  if (action === "facebookLinkProfile" || action === "facebookUnlinkProfile") {
+    const link = action === "facebookLinkProfile";
+    if (row.page_id !== id || input.version !== row.profile_version ||
+        !!row.profile_match === link)
+      throw new PageError("Profile setting changed. Refresh the inbox.", 409);
+    let match: string | null = null;
+    if (link) {
+      const token = credential.parse(input.token);
+      // Confirm the token manages this exact Page, without replacing Page access.
+      await directPage(id, token, read, deadline);
+      const who = z.object({ id: idSchema }).safeParse(await read("me", "id", token, deadline));
+      if (!who.success || who.data.id === id)
+        throw new PageError("Use a user token for a manager of this Page.", 403);
+      match = profileKey(id, who.data.id);
+    }
+    await c.query(
+      "UPDATE facebook_connection SET profile_match=$1, profile_version=profile_version+1 WHERE slot=1",
+      [match],
+    );
+    await event(link ? "enabled personal comment filtering" : "disabled personal comment filtering");
+    return { linked: link };
+  }
   if (action === "facebookConnect" || action === "facebookConnectById") {
     key();
     const token = credential.parse(input.token);
@@ -867,7 +949,7 @@ export async function facebookAction(
   if (!row.page_id) throw new PageError("No Facebook Page connected.", 409);
   if (action === "facebookDisconnect") {
     await c.query(
-      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,post_grant=NULL,insights_grant=NULL,analytics=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
+      "UPDATE facebook_connection SET page_id=NULL,name=NULL,secret=NULL,profile_match=NULL,profile_version=profile_version+1,post_grant=NULL,insights_grant=NULL,analytics=NULL,feed='[]'::jsonb,comment_threads='{}'::jsonb,synced=NULL,sync_notice=NULL,status='Disconnected',verified=NULL,checked=NULL,revision=revision+1 WHERE slot=1",
     );
     await event("disconnected Facebook Page · " + row.name);
     return {
@@ -954,7 +1036,7 @@ export async function facebookAction(
   const current = target
     ? snapshot?.comments.find((c) => c.id === target)
     : undefined;
-  if (target && (!current || snapshot?.synced !== input.synced))
+  if (target && (!current || current.own || snapshot?.synced !== input.synced))
     throw new PageError(
       "Comments changed. Refresh the workspace and try again.",
       409,
@@ -968,7 +1050,7 @@ export async function facebookAction(
     (!snapshot ||
       snapshot.synced !== input.synced ||
       new Set(batch).size !== batch.length ||
-      batch.some((key) => !snapshot.comments.some((entry) => entry.id === key)))
+      batch.some((key) => !snapshot.comments.some((entry) => entry.id === key && !entry.own)))
   )
     throw new PageError("Comments changed. Refresh before checking.", 409);
   let name: string;
@@ -1036,10 +1118,17 @@ export async function facebookAction(
         ),
       };
     } else {
-      const comments = await readComments(post, access, read, deadline);
+      const comments = await readComments(id, row.profile_match, post, access, read, deadline);
       // Keep dated checks only for the same unchanged comment.
       for (const comment of comments) {
         const prior = snapshot?.comments.find((c) => c.id === comment.id);
+        // A temporarily missing actor must not undo a known match or manual hide.
+        if (!comment.own && prior?.own === "Manual") comment.own = "Manual";
+        if (!comment.own && comment.authorUnknown &&
+            (prior?.own === "Page" || (prior?.own === "Profile" && row.profile_match))) {
+          comment.own = prior.own;
+          comment.text = "";
+        }
         // Pre-upgrade comments start as read. Edits preserve ownership and arrival.
         comment.arrival = prior ? (prior.arrival ?? 0) : (row.inbox_seq ?? 0) + 1;
         if (prior?.assignmentVersion) {
@@ -1065,7 +1154,7 @@ export async function facebookAction(
       await event("checked for a Facebook Page reply");
       return { replyChecked: true };
     }
-    await event("synced Facebook comments · " + thread.comments.length);
+    await event("synced Facebook comments · " + visibleThread(thread).comments.length);
     return { commentsSynced: true };
   }
   if (action === "facebookAnalytics") {
@@ -1215,6 +1304,7 @@ const sendRequest = z
   .strict();
 
 const liveComment = z.object({
+  from: actorField,
   id: postId,
   message: z.string(),
   can_comment: z.literal(true),
@@ -1284,6 +1374,7 @@ export async function sendFacebookReply(
       !postId.safeParse(target).success ||
       !fb.feed.some((p: FacebookPost) => p.id === postKey) ||
       !original?.text ||
+      original.own ||
       original.text !== item.incoming ||
       original.hidden ||
       original.truncated
@@ -1307,6 +1398,7 @@ export async function sendFacebookReply(
       target,
       postKey,
       thread: thread!,
+      profile: fb.profile_match,
       access: unseal(pageId, fb.secret),
     };
   };
@@ -1316,7 +1408,7 @@ export async function sendFacebookReply(
   const original = liveComment.safeParse(
     await read(
       first.target,
-      "id,message,can_comment,is_private",
+      "id,message,can_comment,is_private,from{id}",
       first.access,
       deadline,
     ),
@@ -1324,6 +1416,7 @@ export async function sendFacebookReply(
   if (
     !original.success ||
     original.data.id !== first.target ||
+    selfMatch(pageId, first.profile, original.data.from?.id) ||
     original.data.message.trim() !== first.item.incoming
   )
     throw new PageError(
@@ -1364,11 +1457,12 @@ export async function sendFacebookReply(
   const actor = await reauthorize();
   if (actor.id !== me.id || actor.role !== "Admin")
     throw new PageError("Sign in again.", 403);
-  const { item, target, postKey, thread, access } = await lock(true);
+  const { item, target, postKey, thread, access, profile } = await lock(true);
   if (
     item.body !== first.item.body ||
     item.incoming !== first.item.incoming ||
     item.facebook_comment !== first.item.facebook_comment ||
+    profile !== first.profile ||
     access !== first.access ||
     thread.synced !== first.thread.synced ||
     Date.now() > deadline
