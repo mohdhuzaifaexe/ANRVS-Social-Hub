@@ -323,3 +323,26 @@
   min-width: 0;
   max-width: 420px;
 }
+
+.ci-authors {
+  display: grid;
+  gap: 7px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ci-authors strong {
+  margin-right: 8px;
+}
+.ci-authors small {
+  color: var(--muted);
+  line-height: 1.5;
+}
+@media (max-width: 600px) {
+  .ci-authors strong {
+    width: 100%;
+  }
+  .ci-authors button {
+    flex: 1 1 120px;
+  }
+}

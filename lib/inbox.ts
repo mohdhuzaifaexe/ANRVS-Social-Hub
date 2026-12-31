@@ -100,6 +100,11 @@ export function inboxRows(
         return [
           {
             key,
+            // A check belongs to this import and profile, not just its wording.
+            authorCheck: JSON.stringify([
+              key, data.version, thread.synced, comment.assignmentVersion ?? 0,
+              comment.authorUnknown !== false,
+            ]),
             comment,
             post,
             item,
@@ -158,6 +163,27 @@ export function inboxRows(
   return rows;
 }
 export type InboxRow = ReturnType<typeof inboxRows>[number];
+export const authorViews = ["All authors", "ID missing", "ID available", "Checked by me"] as const;
+export type AuthorView = (typeof authorViews)[number];
+
+export function authorMatches(
+  row: InboxRow,
+  view: AuthorView,
+  checked: ReadonlyMap<string, string>,
+) {
+  if (row.comment.own) return false;
+  switch (view) {
+    case "All authors":
+      return true;
+    case "ID missing":
+      return row.comment.authorUnknown !== false;
+    case "ID available":
+      return row.comment.authorUnknown === false;
+    case "Checked by me":
+      return !!row.authorCheck && checked.get(row.key) === row.authorCheck;
+  }
+}
+
 export function responseStats(rows: InboxRow[]) {
   const times = rows
     .flatMap((r) => (r.elapsed == null ? [] : [r.elapsed]))

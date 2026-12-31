@@ -22,6 +22,9 @@ import {
 } from "../lib/desk";
 import {
   inboxRows,
+  authorMatches,
+  authorViews,
+  type AuthorView,
   batchLimit,
   selectable,
   batchSelection,
@@ -81,6 +84,8 @@ export function Comments({
   const [station, locate] = useState("*");
   const [owner, assignFilter] = useState("*");
   const [post, pick] = useState("*");
+  const [authorView, setAuthorView] = useState<AuthorView>("All authors");
+  const [checkedAuthors, setCheckedAuthors] = useState(new Map<string, string>());
   const [picked, pickRows] = useState<string[]>([]);
   const [preview, setPreview] = useState<InboxRow[]>();
   const [batchNotice, notify] = useState("");
@@ -119,7 +124,7 @@ export function Comments({
     }
     return () => controller.abort();
   }, [fb, retry]);
-  useEffect(() => more(15), [filter, query, station, owner, post]);
+  useEffect(() => more(15), [filter, query, station, owner, post, authorView]);
   const rows = useMemo(
     () =>
       snapshot ? inboxRows(desk, snapshot, attribution, analyzeComment) : [],
@@ -134,7 +139,7 @@ export function Comments({
     post === "*" ? posts.slice(0, scope) : posts.filter((p) => p.id === post);
   const locked = busy || !!working;
   const needle = clean(query);
-  const scoped = rows.filter(
+  const searched = rows.filter(
     (r) =>
       (post === "*" || r.post.id === post) &&
       (station === "*" ||
@@ -147,6 +152,29 @@ export function Comments({
             : String(r.owner) === owner)) &&
       (!needle || clean(r.comment.text + " " + r.post.text).includes(needle)),
   );
+  const inAuthorView = (r: InboxRow) => authorMatches(r, authorView, checkedAuthors);
+  const scoped = searched.filter(inAuthorView);
+  function changeAuthors(view: AuthorView) {
+    if (view === authorView) return;
+    // Never bring an out-of-scope selection into a checked-only preview.
+    pickRows((prev) => rows.filter((r) =>
+      prev.includes(r.key) && inAuthorView(r) && authorMatches(r, view, checkedAuthors)
+    ).map((r) => r.key));
+    setAuthorView(view);
+  }
+  function toggleAuthor(r: InboxRow) {
+    const undo = authorMatches(r, "Checked by me", checkedAuthors);
+    if (!undo && !confirm(
+      "Have you checked the original on Facebook and confirmed someone else wrote this comment? This mark is only for your current Comments view.",
+    )) return;
+    setCheckedAuthors((previous) => {
+      const next = new Map(previous);
+      if (undo) next.delete(r.key);
+      else next.set(r.key, r.authorCheck);
+      return next;
+    });
+    if (undo) pickRows((prev) => prev.filter((key) => key !== r.key));
+  }
   const stats = responseStats(scoped);
   const now = Date.now();
   const visible = orderRows(
@@ -158,7 +186,7 @@ export function Comments({
   const checking = working === "facebookCheckBatch";
   const eligible = visible.filter((r) => selectable(r, now));
   const selection = rows.filter(
-    (r) => picked.includes(r.key) && selectable(r, now),
+    (r) => inAuthorView(r) && picked.includes(r.key) && selectable(r, now),
   );
   const selectedKeys = selection.map((r) => r.key);
   const nextSelection = batchSelection(visible, selectedKeys, now);
@@ -189,6 +217,7 @@ export function Comments({
     search("");
     locate("*");
     assignFilter("*");
+    changeAuthors("All authors");
     pick("*");
     choose("All");
     setOrder("new");
@@ -619,13 +648,33 @@ export function Comments({
               })}
           </div>
         </details>
+        {rows.length > 0 && (
+          <div className="ci-authors">
+            <div className="ci-actions" role="group" aria-label="Filter by comment author">
+              <strong>Comment authors</strong>
+              {authorViews.map((view) => (
+                <button key={view} type="button" disabled={locked}
+                  aria-pressed={authorView === view}
+                  onClick={() => changeAuthors(view)}>
+                  {view} {searched.filter((r) => authorMatches(r, view, checkedAuthors)).length}
+                </button>
+              ))}
+            </div>
+            <small>
+              An ID alone cannot rule out your personal account. Use View comment,
+              then mark someone else's comment as checked. Checks are private to
+              this view and reset when you leave Comments or sync that post again.
+              Changing author filters removes excluded selections.
+            </small>
+          </div>
+        )}
         {canSync && rows.length > 0 && (
           <div className="ci-checks">
             <div>
               <strong>Page reply checks</strong>
               <small>
                 Checks {new Set(batches.map((b) => b.postId)).size} synced posts
-                using search, station, teammate and post filters. Up to 50
+                using author, search, station, teammate and post filters. Up to 50
                 visible replies per comment. Stay here until finished.
               </small>
             </div>
@@ -763,6 +812,7 @@ export function Comments({
           <ReplyBatch
             desk={desk}
             rows={preview}
+            checkedAuthors={checkedAuthors}
             close={() => setPreview(undefined)}
             saved={onSaved}
           />
@@ -833,7 +883,7 @@ export function Comments({
         <div className="fb-feed-top">
           <small>
             {visible.length} results · Metrics above cover all statuses within
-            the search and dropdown filters.
+            the author, search and dropdown filters.
           </small>
           <div className="ci-actions">
             <select
@@ -876,7 +926,9 @@ export function Comments({
         {!visible.length && (
           <div className="fb-empty">
             {rows.length
-              ? "No matching comments."
+              ? authorView === "Checked by me"
+                ? "No checked comments match. Choose All authors and check the original on Facebook first."
+                : "No matching comments."
               : canSync
                 ? "Sync comments to bring conversations into this inbox."
                 : "No comments saved yet."}
@@ -943,7 +995,10 @@ export function Comments({
                   )}
                 </div>
                 <small>
-                  {comment.authorUnknown !== false && "Author ID unavailable · "}
+                  {authorMatches(r, "Checked by me", checkedAuthors) && (
+                    <strong className="ci-new">Checked by me · </strong>
+                  )}
+                  {comment.authorUnknown !== false ? "Author ID unavailable · " : "Author ID available · "}
                   {stamp(comment.created)}
                 </small>
               </div>
@@ -1059,6 +1114,15 @@ export function Comments({
                   >
                     View comment <ExternalLink size={13} />
                   </a>
+                  <button
+                    type="button"
+                    disabled={locked}
+                    aria-pressed={authorMatches(r, "Checked by me", checkedAuthors)}
+                    onClick={() => toggleAuthor(r)}
+                  >
+                    {authorMatches(r, "Checked by me", checkedAuthors)
+                      ? "Undo author check" : "Checked · not mine"}
+                  </button>
                   {canSync && (
                     <button
                       disabled={locked}
@@ -1072,6 +1136,11 @@ export function Comments({
                         pickRows((previous) =>
                           previous.filter((k) => k !== key),
                         );
+                        setCheckedAuthors((prev) => {
+                          const next = new Map(prev);
+                          next.delete(key);
+                          return next;
+                        });
                         void run("facebookOwnComment", {
                           postId: p.id,
                           commentId: comment.id,

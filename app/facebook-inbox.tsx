@@ -446,6 +446,11 @@ export function FacebookInbox({
                     View comment <ExternalLink size={14} />
                   </a>
                 </div>
+                <small>
+                  {comment.authorUnknown !== false
+                    ? "Author ID unavailable. Check the original before replying."
+                    : "Author ID available. Check the original if unsure."}
+                </small>
                 <p dir="auto">
                   {comment.text ||
                     "No text available. Check the original on Facebook."}

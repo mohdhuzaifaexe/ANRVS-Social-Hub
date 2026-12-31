@@ -417,3 +417,12 @@ Open a reply in the editor or expand **Hindi reply options** below a station in 
 3. **Check station records** lists up to three latest-per-topic Project, RTI reply or Official notice records for the selected station. Check the date and route. A station-only result may be unrelated. Record fields, source links and comment text are never inserted into the suggested text. The Hub does not fetch documents or verify claims.
 4. **Use suggested reply** asks before replacing nonempty text. Applying a suggestion in a batch clears only that row's review checkbox. Edit the text and review it before saving. Possible announcements and repeated wording are advisory. History checks compare other Hub replies on the same platform, including drafts. They ignore punctuation, links and hashtags and can miss paraphrases or flag common language.
 5. These are fixed Hindi templates. No external AI, new permissions or database migration are required. Nothing is saved, approved or posted by the suggestion buttons. Existing own-comment filters, delivery checks and independent approval still apply.
+
+## Comment author checks (ANRVS-025)
+
+The Comments inbox still hides Page, linked profile and manually hidden comments for the team. **All authors** is the default for the remaining comments. **ID missing** includes older imports without the ID flag. **ID available** only means Facebook supplied an identifier. Neither filter proves who wrote a comment.
+
+1. Use **View comment** to inspect the original on Facebook. For your own comment, local admins can choose **Hide as mine**. Use **Own comments → Restore comment** to undo a manual hide.
+2. If you confirm someone else wrote it, select **Checked · not mine**. Choose **Checked by me** to work on those comments. Undo a mark with **Undo author check**. These personal checks can overlap both ID groups and never mark a comment read or answered.
+3. Counts in the author buttons follow search, station, teammate and post filters across all statuses. The selected author filter narrows metrics, Page reply checks and eligible drafts. Switching author filters removes selections outside that author group. Sync and Mark all as read keep their original scope. Open thread still shows the full visible thread.
+4. Personal checks last only while this Comments view is open. Leaving, reloading, a fresh sync of the post, assignment/visibility changes or a change to the linked profile can clear them. Nothing is stored in the database or sent to Facebook when you mark or undo a check. Drafts and approval rules are unchanged.

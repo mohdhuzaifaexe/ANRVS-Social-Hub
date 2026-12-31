@@ -4,6 +4,8 @@ import { attribution } from "../lib/analytics.ts";
 import { analyzeComment } from "../lib/assistant.ts";
 import {
   inboxRows,
+  authorMatches,
+  authorViews,
   responseStats,
   duration,
   matches,
@@ -492,4 +494,65 @@ test("the bulk draft thanks a reader for supporting a restoration demand and res
   assert.deepEqual(row.keys, ["Tanda"]);
   assert.match(batchSuggestion(row), /बहाली की मांग का समर्थन/);
   assert.doesNotMatch(batchSuggestion(row), /स्टेशन|मार्ग/);
+});
+
+test("the ID filters distinguish missing and legacy IDs without claiming identity", () => {
+  const { data, rows } = setup();
+  data.threads["88_1"].comments = [
+    { ...comments[0], authorUnknown: false },
+    { ...comments[1], authorUnknown: true },
+  ];
+  const group = (view) => rows().filter((r) => authorMatches(r, view, new Map()));
+  assert.equal(group("All authors").length, 4);
+  assert.equal(group("ID available").length, 1);
+  assert.equal(group("ID missing").length, 3);
+  assert.equal(group("Checked by me").length, 0);
+  const r = group("ID available")[0];
+  const checked = new Map([[r.key, r.authorCheck]]);
+  for (const own of ["Page", "Profile", "Manual"]) {
+    const hidden = { ...r, comment: { ...r.comment, own } };
+    for (const view of authorViews) assert.equal(authorMatches(hidden, view, checked), false);
+  }
+});
+
+test("a personal author check expires on sync, reassignment, profile or visibility change", () => {
+  const { data, rows } = setup();
+  const thread = data.threads["88_1"];
+  thread.synced = "2026-12-30T19:00:00Z";
+  data.version = 1;
+  const original = rows().find((r) => r.comment.id === "0");
+  const checks = new Map([[original.key, original.authorCheck]]);
+  const active = () => rows().filter((r) => authorMatches(r, "Checked by me", checks));
+  assert.equal(active().length, 1);
+  data.threads["88_2"].comments = [{ ...original.comment }];
+  assert.equal(active().length, 1);
+  thread.synced = "2026-12-30T19:05:00Z";
+  assert.equal(active().length, 0);
+  thread.synced = original.synced;
+  data.version++;
+  assert.equal(active().length, 0);
+  data.version--;
+  thread.comments[0] = { ...original.comment, assignmentVersion: 1 };
+  assert.equal(active().length, 0);
+  thread.comments[0] = { ...original.comment, own: "Manual" };
+  assert.equal(active().length, 0);
+});
+
+test("checked-only rows scope reply preparation, Page checks and metrics independently of read status", () => {
+  const { data, rows } = setup();
+  const now = Date.parse("2026-12-31T07:00:00Z");
+  data.threads["88_1"].comments = comments.slice(0, 2).map((comment) => ({
+    ...comment, authorUnknown: true,
+    replyCheck: { complete: true, found: false, checked: new Date(now).toISOString() },
+  }));
+  const all = rows();
+  const r = all.find((row) => row.comment.id === "0");
+  const checks = new Map([[r.key, r.authorCheck]]);
+  const checked = all.filter((row) => authorMatches(row, "Checked by me", checks));
+  assert.deepEqual(batchSelection(checked, [], now), [r.key]);
+  assert.deepEqual(replyBatches(checked, "all", now)[0].commentIds, [r.comment.id]);
+  assert.equal(responseStats(checked).pending, 1);
+  assert.equal(rows().length, 4);
+  assert.equal(data.seen, 2);
+  assert.equal(authorMatches(r, "Checked by me", new Map()), false);
 });

@@ -5,6 +5,7 @@ import { ReplyHelp, ReplyChecks } from "./reply-guide";
 import { ExternalLink, X, Trash2 } from "lucide-react";
 import { facebookCommentLink, type Desk } from "../lib/desk";
 import {
+  authorMatches,
   batchBodyLimit,
   batchSuggestion,
   privateReply,
@@ -14,12 +15,13 @@ import {
 
 type Props = {
   rows: InboxRow[];
+  checkedAuthors: ReadonlyMap<string, string>;
   desk: Desk;
   close: () => void;
   saved: (count: number, state: string) => void;
 };
 
-export function ReplyBatch({ rows, desk, close, saved }: Props) {
+export function ReplyBatch({ rows, desk, close, saved, checkedAuthors }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -189,8 +191,11 @@ export function ReplyBatch({ rows, desk, close, saved }: Props) {
               <blockquote dir="auto">{row.comment.text}</blockquote>
               <small className={row.changed ? "fb-warning" : undefined}>
                 {row.stationHint}
-                {row.comment.authorUnknown !== false &&
-                  " Author ID unavailable. Check the original before replying."}
+                {authorMatches(row, "Checked by me", checkedAuthors)
+                  ? " Author checked by you in this view."
+                  : row.comment.authorUnknown !== false
+                    ? " Author ID unavailable. Check the original before replying."
+                    : " Author ID available. Check the original if unsure."}
               </small>
               {member && (
                 <small>
