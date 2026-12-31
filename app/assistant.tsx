@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { platforms, type Desk, type Draft, type Item } from "../lib/desk";
 import {
-  analyzeComment,
   makeCaption,
   recommendations,
   similarPost,
@@ -62,59 +61,6 @@ export function DraftChecks({
           </span>
         </div>
       )}
-    </div>
-  );
-}
-
-export function ReplyHelp({
-  draft,
-  apply,
-}: {
-  draft: Draft;
-  apply: (reply: string) => void;
-}) {
-  if (!draft.incoming.trim())
-    return <small>Paste a comment to see a Hindi reply suggestion.</small>;
-  const result = analyzeComment(draft.incoming);
-  return (
-    <div className="reply-help">
-      <strong>Suggested reply</strong>
-      <small>
-        Likely tone · {result.tone} &nbsp; / &nbsp; {result.intent}
-      </small>
-      {result.multiple && (
-        <small>
-          Several topics may need a reply. Check each point before
-          submitting.
-        </small>
-      )}
-      {result.evidence && (
-        <div className="advice">
-          Check the original source. A comment alone cannot establish whether a
-          claim is true or false.
-        </div>
-      )}
-      {result.sensitive && (
-        <div className="advice">
-          Remove private details from the original comment before saving. This
-          warning does not redact them.
-        </div>
-      )}
-      <p lang="hi">{result.reply}</p>
-      <button
-        type="button"
-        className="text"
-        disabled={draft.body === result.reply}
-        onClick={() => {
-          if (
-            !draft.body.trim() ||
-            confirm("Replace your current reply with this suggestion?")
-          )
-            apply(result.reply);
-        }}
-      >
-        <PenLine /> Use suggested reply
-      </button>
     </div>
   );
 }

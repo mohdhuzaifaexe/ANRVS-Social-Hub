@@ -480,3 +480,16 @@ test("own comments stay out of all inbox rows and batch selection", () => {
     assert.ok(rows().every(r => !r.unread));
   }
 });
+
+test("the bulk draft thanks a reader for supporting a restoration demand and respects manual labels", () => {
+  const { data, rows } = setup();
+  data.posts = data.posts.map((p) => ({
+    ...p, text: "🚆 टांडा रेलवे स्टेशन पर यात्री ट्रेन सेवा बहाल की जाए!",
+  }));
+  data.threads["88_2"].comments = [{ ...comments[2], text: "Haa bilkul" }];
+  data.tags["88_2"].stations = ["Tanda"];
+  const row = rows().find((r) => r.post.id === "88_2");
+  assert.deepEqual(row.keys, ["Tanda"]);
+  assert.match(batchSuggestion(row), /बहाली की मांग का समर्थन/);
+  assert.doesNotMatch(batchSuggestion(row), /स्टेशन|मार्ग/);
+});

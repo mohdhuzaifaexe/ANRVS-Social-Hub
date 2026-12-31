@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ReplyHelp, ReplyChecks } from "./reply-guide";
 import { ExternalLink, X, Trash2 } from "lucide-react";
 import { facebookCommentLink, type Desk } from "../lib/desk";
 import {
@@ -40,7 +41,7 @@ export function ReplyBatch({ rows, desk, close, saved }: Props) {
   );
   const warnings = replyWarnings(
     entries.map((e) => e.body),
-    desk.items,
+    [], // Compare within this batch. ReplyChecks covers saved replies.
   );
   const valid =
     entries.length > 0 &&
@@ -148,6 +149,7 @@ export function ReplyBatch({ rows, desk, close, saved }: Props) {
         {entries.map(({ row, station, body, reviewed }, index) => {
           const member = desk.members.find((m) => m.id === row.owner);
           const problem = privateReply(body);
+          const draft = { incoming: row.comment.text, station, body, platform: "Facebook" };
           return (
             <section key={row.key} className="br-entry">
               <div className="fb-feed-top">
@@ -221,6 +223,16 @@ export function ReplyBatch({ rows, desk, close, saved }: Props) {
                   ))}
                 </select>
               </label>
+              <details className="rg-options">
+                <summary>Hindi reply options</summary>
+                <ReplyHelp
+                  desk={desk}
+                  caption={row.post.text}
+                  busy={busy}
+                  draft={draft}
+                  apply={(body) => update(index, { body })}
+                />
+              </details>
               <label>
                 Reply text
                 <textarea
@@ -235,6 +247,7 @@ export function ReplyBatch({ rows, desk, close, saved }: Props) {
               <small>
                 {body.length} / {batchBodyLimit}
               </small>
+              <ReplyChecks desk={desk} draft={draft} />
               {problem && (
                 <small className="fb-warning">
                   Remove contact or booking details before saving.

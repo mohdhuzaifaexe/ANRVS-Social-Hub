@@ -12,7 +12,8 @@ import { attached, MediaLibrary, Attachments, PostImages } from "./media";
 import { Calendar, PlanDialog, PlanSummary, type Planner } from "./calendar";
 import { Stations } from "./stations";
 import { Versions, VersionEditor, CaptionHint } from "./versions";
-import { Assistant, DraftChecks, ReplyHelp } from "./assistant";
+import { Assistant, DraftChecks } from "./assistant";
+import { ReplyChecks, ReplyHelp } from "./reply-guide";
 import { adaptCaption } from "../lib/assistant";
 import { indiaDay } from "../lib/calendar";
 import { FacebookDelivery } from "./facebook-delivery";
@@ -1300,6 +1301,8 @@ export default function Home() {
                         />
                       </label>
                       <ReplyHelp
+                        desk={desk}
+                        id={item?.id}
                         draft={draft}
                         apply={(body) => patch({ body })}
                       />
@@ -1346,6 +1349,9 @@ export default function Home() {
                       post={draft}
                       update={(images) => patch({ images })}
                     />
+                  )}
+                  {draft.kind === "Reply" && (
+                    <ReplyChecks desk={desk} draft={draft} id={item?.id} />
                   )}
                   <DraftChecks desk={desk} draft={draft} id={item?.id} />
                   <button className="primary" disabled={busy}>

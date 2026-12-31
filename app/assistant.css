@@ -171,3 +171,30 @@
     font-size: 13px;
   }
 }
+
+.rg-options summary,
+.rg-records summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+  padding-block: 6px;
+}
+.rg-records > div {
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+  display: grid;
+  gap: 4px;
+}
+.reply-help .rg-styles button {
+  flex: 1 1 auto;
+  padding-inline: 8px;
+  min-height: 38px;
+}
+.reply-help .rg-styles {
+  padding: 0;
+}
+.reply-help .rg-styles + p {
+  padding: 12px;
+  background: var(--paper);
+  border-radius: 9px;
+}

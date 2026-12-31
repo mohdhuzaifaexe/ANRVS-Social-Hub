@@ -370,7 +370,7 @@ const facilityReplies: Record<string, string> = {
     "टिकट लेने में परेशानी काउंटर पर हुई या मशीन पर? कृपया समय बताएं और बुकिंग की निजी जानकारी साझा न करें।",
 };
 
-export function analyzeComment(input: string) {
+export function analyzeComment(input: string, caption = "") {
   const c = input.trim().normalize("NFC").replace(/\s+/gu, " ");
   const sensitive =
     /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
@@ -387,6 +387,21 @@ export function analyzeComment(input: string) {
       reply:
         "कृपया सार्वजनिक टिप्पणी से अपना फोन नंबर, पीएनआर या अन्य निजी जानकारी हटा दें। समस्या का संक्षिप्त विवरण ही साझा करें।",
     };
+
+  // Only standalone affirmations. A qualification, question or denial must
+  // still go through the complaint, evidence and question checks below.
+  if (/^(?:(?:हा[ँं]?|ha{1,3}n?|yes|जी|ji)[,\s।]+)?(?:(?:बिल्कुल|बिलकुल|bilku+l|bilkool)(?:\s+(?:सही|sahi))?|सहमत हूँ|सहमत हूं)(?:\s+(?:जी|ji|है|hai))?[\s.।!🙏👍\uFE0F]*$/iu.test(c)) {
+    const heading = caption.trim().slice(0, 240).split(/[।.!?？\n]/u)[0];
+    const restoration = /यात्री (?:ट्रेन|रेल|गाड़ी)(?: सेवा)? (?:की )?बहाल(?:ी की (?:मांग|माँग)| की जा[एय])/u.test(heading) &&
+      !/नहीं|विरोध|न करे|न की जा|अफवाह|झूठ/u.test(heading);
+    return {
+      sensitive, tone: "Supportive", intent: "Agreement",
+      question: false, multiple: false, evidence: false, restoration,
+      reply: restoration
+        ? "यात्री ट्रेन सेवा की बहाली की मांग का समर्थन करने के लिए धन्यवाद। 🙏"
+        : "हमारी बात से सहमति जताने के लिए आपका धन्यवाद। 🙏",
+    };
+  }
 
   // Match the whole compliment so "Sundar Nagar" and "सुंदर नहीं है" stay distinct.
   const praise =

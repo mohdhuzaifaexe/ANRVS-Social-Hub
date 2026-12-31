@@ -237,7 +237,7 @@ export function FacebookInbox({
   const rows = (thread?.comments ?? []).map((comment) => {
     const key = [fb.page_id, post.id, comment.id].join(":");
     const item = linked.get(key);
-    const analysis = analyzeComment(comment.text);
+    const analysis = analyzeComment(comment.text, post.text);
     const spam = isSpam(comment.text);
     const question = analysis.question;
     return {

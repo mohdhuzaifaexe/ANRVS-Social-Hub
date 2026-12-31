@@ -86,7 +86,7 @@ export function inboxRows(
         if (distinct.has(key)) return [];
         distinct.add(key);
         const item = linked.get(key);
-        const analysis = analyze(comment.text);
+        const analysis = analyze(comment.text, post.text);
         const negative = analysis.tone === "Negative";
         const complaint =
           analysis.intent.includes("Complaint") ||
