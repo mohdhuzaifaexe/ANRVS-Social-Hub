@@ -256,3 +256,16 @@ CREATE TABLE IF NOT EXISTS reply_assist_usage (
   calls integer NOT NULL CHECK (calls > 0),
   reserved_paise integer NOT NULL CHECK (reserved_paise > 0)
 );
+
+-- ANRVS-034. Imported references never establish a document type or approval.
+ALTER TABLE station_log ADD COLUMN IF NOT EXISTS tracker jsonb;
+CREATE TABLE IF NOT EXISTS tracker_links (
+  source_system text NOT NULL, external_id text NOT NULL,
+  topic text NOT NULL UNIQUE, payload jsonb NOT NULL, active boolean NOT NULL,
+  PRIMARY KEY (source_system, external_id)
+);
+CREATE TABLE IF NOT EXISTS tracker_batches (
+  id uuid PRIMARY KEY, actor integer NOT NULL REFERENCES members,
+  created_at timestamptz NOT NULL DEFAULT now(), entries jsonb NOT NULL,
+  rolled_back_at timestamptz, rolled_back_by integer REFERENCES members
+);

@@ -104,8 +104,9 @@ export async function prepare(c: PoolClient, input: AssistInput, today: string):
     await c.query(
       `SELECT topic,revision,station,title,status,evidence,source_checked,
    to_char(document_date,'YYYY-MM-DD') AS document_date FROM
-   (SELECT DISTINCT ON (topic) topic,revision,station,title,status,evidence,source_checked,document_date
-    FROM station_log ORDER BY topic,revision DESC) latest WHERE station=$1`,
+   (SELECT DISTINCT ON (topic) topic,revision,station,title,status,evidence,source_checked,document_date,
+     to_jsonb(station_log)->'tracker'->>'operation' AS operation
+    FROM station_log ORDER BY topic,revision DESC) latest WHERE station=$1 AND operation IS DISTINCT FROM 'Archive'`,
       [station],
     )
   ).rows;

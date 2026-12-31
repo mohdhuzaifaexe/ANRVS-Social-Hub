@@ -1,4 +1,5 @@
 "use client";
+import { TrackerImport } from "./tracker-import";
 import { useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -42,7 +43,7 @@ type Props = {
   showDue: boolean;
   desk: Desk;
   busy: boolean;
-  save: (data: Record<string, unknown>) => Promise<string | undefined>;
+  save: (data?: Record<string, unknown>) => Promise<string | undefined>;
   clearError: () => void;
   error: string;
   compose: (draft: Draft) => void;
@@ -62,6 +63,14 @@ const stamp = (iso: string) =>
 function Details({ entry: e, today }: { entry: Entry; today?: string }) {
   return (
     <>
+      {e.tracker && (
+        <details className="tracker-meta">
+          <summary>{e.tracker.system} · {e.tracker.id} · {e.tracker.operation}</summary>
+          <small>Batch {e.tracker.batch} · {e.tracker.code} · Source updated {e.tracker.updated}</small>
+          <small>Unchecked reference · {e.tracker.date || "Undated"} · {e.tracker.url || "No link"}</small>
+          <small>Verify the original and choose a document type in Update before using this as evidence.</small>
+        </details>
+      )}
       {e.notes && <p className="notes">{e.notes}</p>}
       {e.evidence !== "None" && (
         <div className="document">
@@ -374,6 +383,10 @@ export function Stations({
           </>
         )}
       </section>
+      {admin && (
+        <TrackerImport busy={busy} code={directory.find(s => s.station === "Tanda")?.code ?? current.code}
+          refresh={() => save()} />
+      )}
       <section className="panel directory">
         <div className="station-row">
           <h2>

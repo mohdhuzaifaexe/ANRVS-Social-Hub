@@ -1,3 +1,4 @@
+import { tracker, trackerReady, TrackerError } from "../../../lib/tracker";
 import { AssistError, assistRequest, config, reserve, suggest, type Plan } from "../../../lib/reply-assist";
 import { prepare } from "../../../lib/reply-context";
 import { XError, xAccount } from "../../../lib/x-account";
@@ -215,6 +216,7 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     if (
       e instanceof Problem ||
       e instanceof AssistError ||
+      e instanceof TrackerError ||
       e instanceof XError ||
       e instanceof InstagramError ||
       e instanceof MediaError ||
@@ -410,10 +412,13 @@ export async function GET(req: NextRequest) {
         "SELECT station,name,hindi,code,revision FROM stations ORDER BY position",
       )
     ).rows;
+    const activeTopics = await trackerReady(c)
+      ? "WHERE NOT EXISTS (SELECT 1 FROM tracker_links t WHERE t.topic=l.topic AND NOT t.active)"
+      : "";
     const log = (
       await c.query(`SELECT l.*, to_char(l.document_date,'YYYY-MM-DD') AS document_date,
       to_char(l.follow_up,'YYYY-MM-DD') AS follow_up, m.name AS editor
-      FROM station_log l JOIN members m ON m.id=l.actor ORDER BY l.updated DESC, l.revision DESC, l.topic`)
+      FROM station_log l JOIN members m ON m.id=l.actor ${activeTopics} ORDER BY l.updated DESC, l.revision DESC, l.topic`)
     ).rows;
     const campaigns = (
       await c.query(`SELECT id,name,goal,revision,
@@ -728,6 +733,8 @@ export async function POST(req: NextRequest) {
       return res;
     }
     const me = await current(req, c);
+    if (action.startsWith("tracker"))
+      return json(await tracker(c, me, input, indiaDay(Date.now())));
     if (action.startsWith("x")) return json(await xRequest(req,c,me,input));
     if (action.startsWith("instagram"))
       return json(await instagramRequest(req,c,me,input));
@@ -1040,11 +1047,11 @@ export async function POST(req: NextRequest) {
       if (!adding) {
         const last = (
           await c.query(
-            "SELECT author,revision,kind,to_char(follow_up,'YYYY-MM-DD') AS follow_up FROM station_log WHERE topic=$1 AND station=$2 ORDER BY revision DESC LIMIT 1",
+            "SELECT author,revision,kind,to_jsonb(station_log)->'tracker'->>'operation' AS operation,to_char(follow_up,'YYYY-MM-DD') AS follow_up FROM station_log WHERE topic=$1 AND station=$2 ORDER BY revision DESC LIMIT 1",
             [topic, key],
           )
         ).rows[0];
-        if (!last || last.revision !== integer.parse(input.revision))
+        if (!last || last.operation === "Archive" || last.revision !== integer.parse(input.revision))
           throw new Problem(
             "This record changed. Refresh before editing again.",
             409,

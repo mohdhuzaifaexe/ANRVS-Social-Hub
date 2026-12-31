@@ -157,6 +157,7 @@ export const stages = {
 export const kinds = ["Issue", "Demand", "Project"] as const;
 export const evidenceTypes = ["None", "RTI reply", "Official notice"] as const;
 export type Entry = {
+  tracker?: { system: string; batch: string; operation: string; id: string; code: string; date: string; url: string; updated: string } | null;
   topic: string;
   revision: number;
   station: string;

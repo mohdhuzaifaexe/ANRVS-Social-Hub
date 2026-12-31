@@ -49,6 +49,135 @@ test(
       viewer = await member("Viewer");
       await call(reviewer, { action: "invite", role: "Reviewer" }, 403);
     });
+    await t.test(
+      "Tracker import is admin-only, selective, repeatable and reversible without creating social items",
+      async () => {
+        const header = "external_id,station_code,record_type,title,document_date,source_url,updated_at";
+        const unique = "R-" + random().slice(0, 10);
+        const row = (suffix, version = 1, code = "TD") =>
+          [
+            unique + suffix,
+            code,
+            "Issue",
+            "Lighting " + version,
+            "2020-01-01",
+            "https://example.org/" + version,
+            "2020-01-0" + version + "T09:00:00+05:30",
+          ].join(",");
+        const file = (...lines) => [header, ...lines].join("\r\n");
+        const preview = (csv) => call(admin, { action: "trackerPreview", csv });
+        const write = (csv, p, rows) => ({
+          action: "trackerImport",
+          csv,
+          stamp: p.stamp,
+          rows,
+          confirm: true,
+        });
+        const undo = (batch) => ({ action: "trackerUndo", batch, confirm: true });
+        const csv = file(row("a"), row("b"), row("c", 1, "NO00"), row("d"), row("d", 2));
+        const initial = await call(admin);
+        for (const cookie of [reviewer, creator, viewer]) {
+          for (const action of ["trackerPreview", "trackerImport", "trackerUndo", "trackerHistory"])
+            await call(cookie, { action }, 403);
+        }
+        const first = await preview(csv);
+        assert.deepEqual(
+          first.rows.map((r) => r.status),
+          ["New", "New", "Invalid", "Conflict", "Conflict"],
+        );
+        assert.deepEqual((await call(admin)).log, initial.log);
+        await call(admin, write(csv, first, [1, 3]), 409);
+        await call(admin, write(csv, first, [1, 1]), 409);
+        await call(admin, { ...write(csv, first, [1]), confirm: false }, 400);
+        assert.deepEqual((await call(admin)).log, initial.log);
+        const imported = await call(admin, write(csv, first, [1, 2]));
+        assert.equal(imported.created, 2);
+        assert.equal(imported.skipped, 3);
+        await call(admin, write(csv, first, [1, 2]), 409);
+        const next = await preview(csv);
+        assert.equal(next.rows.filter((r) => r.status === "New").length, 0);
+        assert.equal(next.rows[0].status, "Duplicate");
+        const record = (await call(admin)).log.find((r) => r.tracker?.id === unique + "b");
+        assert.equal(record.tracker.batch, imported.batch);
+        assert.equal(record.tracker.url, "https://example.org/1");
+        assert.equal(record.source_checked, false);
+        assert.equal(record.evidence, "None");
+        const corrected = file(row("b", 2));
+        const stale = await preview(corrected);
+        const edit = {
+          action: "editTopic",
+          topic: record.topic,
+          station: record.station,
+          revision: 1,
+          kind: "Issue",
+          title: "Local title",
+          status: "Following up",
+          notes: "Keep this internal note",
+          source: "https://example.org/manual",
+          evidence: "RTI reply",
+          reference: "Manual",
+          document_date: "2020-01-01",
+          source_checked: true,
+          follow_up: "2029-02-01",
+        };
+        await call(admin, edit);
+        await call(admin, write(corrected, stale, [1]), 409);
+        await call(admin, undo(imported.batch), 409);
+        assert.ok((await call(admin)).log.some((r) => r.tracker?.id === unique + "a"));
+        const revised = await preview(corrected);
+        assert.equal(revised.rows[0].status, "Conflict");
+        assert.equal(revised.rows[0].localTitle, edit.title);
+        assert.equal(revised.rows[0].eligible, true);
+        const correction = await call(admin, write(corrected, revised, [1]));
+        assert.equal(correction.revised, 1);
+        const versions = async () =>
+          (await call(admin)).log
+            .filter((r) => r.topic === record.topic)
+            .sort((a, b) => b.revision - a.revision);
+        const [v3, v2] = await versions();
+        assert.equal(v3.tracker.url, "https://example.org/2");
+        assert.equal(v3.notes, edit.notes);
+        assert.equal(v3.follow_up, edit.follow_up);
+        assert.equal(v3.source, edit.source);
+        assert.equal(v3.source_checked, false);
+        assert.equal(v2.source_checked, true);
+        await call(admin, undo(correction.batch));
+        await call(admin, undo(correction.batch), 409);
+        const restored = await versions();
+        assert.deepEqual(
+          restored.map((r) => r.revision),
+          [4, 3, 2, 1],
+        );
+        assert.equal(restored[0].title, edit.title);
+        assert.equal(restored[0].source_checked, false);
+        assert.equal((await preview(csv)).rows[1].status, "Duplicate");
+        const single = file(row("z"));
+        const trial = await preview(single);
+        const batch = (await call(admin, write(single, trial, [1]))).batch;
+        const added = (await call(admin)).log.find((r) => r.tracker?.id === unique + "z");
+        await call(admin, undo(batch));
+        await call(admin, { ...edit, topic: added.topic, revision: 2 }, 409);
+        const archived = await call(admin);
+        assert.ok(!archived.log.some((r) => r.topic === added.topic));
+        assert.deepEqual(archived.items, initial.items);
+        assert.deepEqual(archived.schedules, initial.schedules);
+        assert.ok(
+          (await call(admin, { action: "trackerHistory" })).batches.find((b) => b.id === batch)
+            .rolled_back_at,
+        );
+        const again = await preview(single);
+        assert.equal(again.rows[0].status, "Conflict");
+        assert.equal(again.rows[0].eligible, true);
+        const reopened = await call(admin, write(single, again, [1]));
+        assert.equal(reopened.revised, 1);
+        assert.deepEqual(
+          (await call(admin)).log.filter((r) => r.topic === added.topic).map((r) => r.revision),
+          [3, 2, 1],
+        );
+        await call(admin, undo(reopened.batch));
+        assert.ok(!(await call(admin)).log.some((r) => r.topic === added.topic));
+      },
+    );
     const retention = (cookie, days="30") => fetch(base+"/api/hub?retentionDays="+days, {headers:{cookie}});
     await t.test("retention is an admin-only, aggregate, uncached dry run", async () => {
       assert.equal((await retention("")).status,401);

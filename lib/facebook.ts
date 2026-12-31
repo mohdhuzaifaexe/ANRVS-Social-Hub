@@ -1154,7 +1154,7 @@ export async function facebookAction(
       }
       if (label.project) {
         const project = await c.query(
-          "SELECT topic FROM station_log WHERE topic=$1 AND kind='Project' LIMIT 1",
+          "SELECT topic FROM station_log WHERE topic=$1 AND kind='Project' AND revision=(SELECT max(revision) FROM station_log WHERE topic=$1) AND (to_jsonb(station_log)->'tracker'->>'operation') IS DISTINCT FROM 'Archive'",
           [label.project],
         );
         if (!project.rows.length)
