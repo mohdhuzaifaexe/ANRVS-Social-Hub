@@ -249,3 +249,10 @@ CREATE TABLE IF NOT EXISTS x_connection (
   CHECK (pending IS NULL OR snapshot IS NULL)
 );
 INSERT INTO x_connection(slot) VALUES (1) ON CONFLICT DO NOTHING;
+
+-- ANRVS-033. One aggregate per IST month. No prompts, actors or model responses.
+CREATE TABLE IF NOT EXISTS reply_assist_usage (
+  month text PRIMARY KEY CHECK (month ~ '^[0-9]{4}-[0-9]{2}$'),
+  calls integer NOT NULL CHECK (calls > 0),
+  reserved_paise integer NOT NULL CHECK (reserved_paise > 0)
+);

@@ -46,7 +46,7 @@ const labels: Record<Topic, string> = {
   "Rail link": "रेल संपर्क",
   "Passenger service": "यात्री ट्रेन सेवा",
 };
-function themes(text: string) {
+export function themes(text: string) {
   const s = text
     .normalize("NFC")
     .replace(/https?:\/\/\S+/giu, " ")

@@ -1,3 +1,5 @@
+import { AssistError, assistRequest, config, reserve, suggest, type Plan } from "../../../lib/reply-assist";
+import { prepare } from "../../../lib/reply-context";
 import { XError, xAccount } from "../../../lib/x-account";
 import { instagram } from "../../../lib/instagram-store";
 import { InstagramError } from "../../../lib/instagram";
@@ -212,6 +214,7 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     await c?.query("ROLLBACK").catch(() => {});
     if (
       e instanceof Problem ||
+      e instanceof AssistError ||
       e instanceof XError ||
       e instanceof InstagramError ||
       e instanceof MediaError ||
@@ -431,6 +434,7 @@ export async function GET(req: NextRequest) {
         to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
         FROM facebook_schedules s JOIN members m ON m.id=s.actor
         WHERE s.status<>'Scheduled' ORDER BY s.updated DESC,s.id DESC LIMIT 50`)).rows,
+      replyAssistance: me.role !== "Viewer" ? config()?.mode ?? "off" : "off",
       preview: process.env.ANRVS_PREVIEW === "1",
       facebook: await facebookStatus(c),
       campaigns,
@@ -574,6 +578,55 @@ async function draftBatch(c: PoolClient, me: Member, input: unknown) {
   return json({ ids, state: target });
 }
 
+// Reserve before inference. A timeout or client disconnect must not refund a request.
+async function assist(req: NextRequest, raw: unknown) {
+  if (
+    !/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") ||
+    req.nextUrl.protocol !== "http:"
+  )
+    return json({ error: "Use the local 127.0.0.1 workspace for reply assistance." }, 403);
+  const settings = config();
+  const input = assistRequest.safeParse(raw);
+  const state: { plan?: Plan; actor?: number; remaining?: number } = {};
+  const first = await db(async (c) => {
+    const me = await current(req, c);
+    if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
+    if (!settings) throw new Problem("Reply assistance is off. Use the Hindi templates.", 403);
+    if (!input.success || input.data.mode !== settings.mode)
+      throw new Problem("Check the station, comment and assistance mode. Limit 1,200 characters.");
+    const today = indiaDay(Date.now());
+    state.actor = me.id;
+    state.plan = await prepare(c, input.data, today);
+    if (settings.mode === "ollama") {
+      if (!(await c.query("SELECT to_regclass('public.reply_assist_usage') AS name")).rows[0]?.name)
+        throw new Problem(
+          "Set up the monthly allowance table first. Hindi templates remain available.",
+          503,
+        );
+      state.remaining = (await reserve(c, settings, today.slice(0, 7))).remaining;
+    }
+    return json({ ok: true });
+  });
+  if (!first.ok || !settings || !state.plan || !input.success) return first;
+  let result;
+  try {
+    result = await suggest(state.plan, settings);
+  } catch (err) {
+    return err instanceof AssistError
+      ? json({ error: err.message }, err.status)
+      : json({ error: "Use a Hindi template. No verified suggestion is available." }, 502);
+  }
+  // No transaction or account lock is held open while the model runs.
+  return db(async (c) => {
+    const me = await current(req, c);
+    if (me.id !== state.actor || me.role === "Viewer") throw new Problem("Access changed.", 403);
+    const fresh = await prepare(c, input.data, indiaDay(Date.now()));
+    if (JSON.stringify(fresh) !== JSON.stringify(state.plan))
+      throw new Problem("Station evidence changed. Check it before asking again.", 409);
+    return json({ result, mode: settings.mode, remaining: state.remaining });
+  });
+}
+
 export async function POST(req: NextRequest) {
   if (
     req.headers.get("origin") !==
@@ -590,6 +643,7 @@ export async function POST(req: NextRequest) {
   const input = await req.json().catch(() => null);
   if (!input || typeof input.action !== "string")
     return json({ error: "Invalid request." }, 400);
+  if (input.action === "replyAssist") return assist(req, input);
   return db(async (c) => {
     const { action } = input;
     if (action === "recover") {

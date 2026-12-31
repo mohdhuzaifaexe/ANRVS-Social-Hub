@@ -526,3 +526,30 @@ Live reads are disabled by default. There is no X publishing, webhook, scraping,
 - For separately authorized operation, apply regular schema setup for the x_connection table. Bind only to localhost. Inject ANRVS_X_READS=1, an independent random 32-byte hex ANRVS_X_KEY, ANRVS_X_USER_TOKEN, ANRVS_X_SCOPES (space-separated) and ANRVS_X_EXPIRES_AT (UTC ISO timestamp) from protected server storage. Keep tokens and keys out of the browser, source tree, CLI arguments and logs. Preview ignores live configuration. Ordinary START.cmd also enables the Facebook scheduler. Do not start it for the sample check.
 - Each live action needs local admin access and explicit cost confirmation. Preview and confirmation each read [the signed-in profile](https://docs.x.com/x-api/users/get-my-user). The same admin must confirm the same ID and handle within five minutes. The server seals the credential with AES-256-GCM bound to that ID and expiry. Keep the separate encryption key outside backups of the database. Remove the bootstrap credential from the running environment after connection. Disconnect clears only the X cache and stored credential. Revoke external grants separately.
 - A sync checks identity again and reads at most two pages of five [recent posts](https://docs.x.com/x-api/users/get-posts) from X API v2. It excludes replies and reposts, filters duplicate IDs, stops repeated cursors and masks likely contact details. Treat free text as sensitive. Only the latest successful snapshot is kept. Failed reads retain the last snapshot. The Hub never sends a caption to X.
+
+## ANRVS-033 · Optional Hindi reply assistance
+
+Open **Replies → New reply** and select the station. Short, Detailed and Professional templates are always available for eligible comments. Normal model access defaults to **Off**. In an existing local installation, run `START.cmd --preview` and try “टांडा से ट्रेन कब चलेगी?” at Tanda. **Preview suggestion** uses local rules and your station records without starting a model, reserving money or running the Facebook scheduler. This preview works before the database upgrade. Local edits can still be saved.
+
+The panel separates the proposed text from its source reference, unanswered question and reason for team review. Only **Use in draft** copies the proposed text. Review it before saving. The helper cannot approve, schedule, publish or change a social account. It is limited to individual replies from signed-in team members with write access.
+
+The app checks the original text locally, including the current saved comment for linked Facebook replies. Use a single clear topic and remove contact details, PNRs, links and embedded instructions. Matching is rule-based. Check spellings, unfamiliar locations and route names manually. A source requires an explicitly named built-in station and a matching latest record with a checked RTI reply or official notice less than 90 days old. Multiple candidate documents or a known route mismatch require manual review. A survey alone cannot establish a train date. The source date describes the document only. A missing source can produce a request for information.
+
+### Optional local model for administrators
+
+Leave these settings unset until the team selects a model and its allowance. The app installs no model and includes no paid provider. If enabling this later, keep both services on loopback. Use a locally installed model supporting [structured outputs](https://docs.ollama.com/capabilities/structured-outputs). Disable cloud access in the **Ollama server** with `OLLAMA_NO_CLOUD=1` and restart that server. Follow the [Ollama FAQ](https://docs.ollama.com/faq). Setting the variable in the Hub alone cannot configure or verify another process.
+
+Use `node scripts/local.mjs --setup-only` to add the aggregate usage table before enabling model requests. This starts the private database and runs setup without the web server or scheduler. Normal `START.cmd` also runs setup and starts the Facebook scheduler. Keep using preview for offline checks. Configure the following in the Hub server environment only, then restart the Hub outside preview for model use.
+
+| Setting | Required value |
+| --- | --- |
+| `ANRVS_REPLY_PROVIDER` | `ollama` |
+| `OLLAMA_NO_CLOUD` | `1` in both processes |
+| `ANRVS_REPLY_MODEL` | Installed local model tag |
+| `ANRVS_REPLY_REQUEST_PAISE` | Fixed internal allowance reserved per attempt |
+| `ANRVS_REPLY_MONTHLY_PAISE` | Team allowance per IST month, at least one attempt |
+| `ANRVS_REPLY_MAX_CALLS` | Team request count limit per IST month |
+
+All three limits are positive integers of up to eight digits. Paise are a planning estimate chosen by the team. The Hub makes no payment and cannot measure actual operating costs. An accepted model request reserves its full allowance atomically before inference. Timeouts and invalid responses still count. Only the month, call count and total reserved paise are stored for usage.
+
+**Ask local model** calls the fixed local endpoint at 127.0.0.1 port 11434 once per click. The model selects from predefined codes using a station category, topic, question type, style and evidence category. It receives no raw comment, name, author ID, source text, notes or account credentials. The server validates these choices, builds the Hindi reply from reviewed phrases and rechecks access and evidence before returning it. The limits are 1,200 input characters, 4,800 request bytes to the model, 160 generated tokens, 16 KiB response and 15 seconds. If a check fails or the allowance runs out, use the existing templates and verify the source manually.

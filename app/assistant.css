@@ -206,3 +206,36 @@
   margin-top: 6px;
   border-radius: 6px;
 }
+
+.reply-assist {
+  margin-top: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--green);
+  border-radius: 10px;
+  background: var(--paper);
+  overflow-wrap: anywhere;
+}
+.reply-assist .idea-top {
+  flex-wrap: wrap;
+}
+.reply-assist small,
+.reply-assist [role="status"] strong {
+  display: block;
+  margin: 4px 0;
+}
+.reply-assist dl {
+  margin: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.reply-assist dt {
+  margin-top: 8px;
+  font-weight: 600;
+}
+.reply-assist dd {
+  margin: 0;
+}
+.reply-assist button.primary {
+  margin-top: 10px;
+  padding: 9px 14px;
+}

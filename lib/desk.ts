@@ -206,6 +206,7 @@ export type FacebookPost = {
 };
 export type Desk = {
   preview?: boolean;
+  replyAssistance?: "off" | "sample" | "ollama";
   unreadComments: number;
   schedules: {id:number; item:number; status:string; note:string; actor:string; due:string}[];
   facebook: {

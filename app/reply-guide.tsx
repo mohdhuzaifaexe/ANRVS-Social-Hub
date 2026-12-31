@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, PenLine, RefreshCw } from "lucide-react";
+import { ReplyAssist } from "./reply-assist";
 import type { Desk, Draft } from "../lib/desk";
 import { analyzeComment } from "../lib/assistant";
 import { attribution } from "../lib/analytics";
@@ -315,6 +316,17 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
           <PenLine size={15} /> Use suggested reply
         </button>
       </div>
+      {caption === undefined && desk.me.role !== "Viewer" && (
+        <ReplyAssist
+          key={JSON.stringify([station, platform, style, body, post, desk.replyAssistance, desk.log.map(r => [r.topic, r.revision])])}
+          draft={draft}
+          apply={apply}
+          style={replyStyles[style]}
+          mode={desk.replyAssistance ?? "off"}
+          busy={!!(busy || waiting)}
+          blocked={!!(conflict || plan.mismatch || result.sensitive || result.multiple || (key && !linked))}
+        />
+      )}
     </div>
   );
 }

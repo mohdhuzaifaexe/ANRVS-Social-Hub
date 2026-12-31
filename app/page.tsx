@@ -1327,6 +1327,7 @@ export default function Home() {
                         />
                       </label>
                       <ReplyHelp
+                        busy={busy}
                         desk={desk}
                         id={item?.id}
                         draft={draft}

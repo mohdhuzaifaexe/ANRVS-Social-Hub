@@ -62,6 +62,14 @@ test(
       const result=await response.json();
       assert.deepEqual(Object.keys(result).sort(),["bytes","cutoff","history","images","invites","open","sessions","unresolved"]);
     });
+    await t.test("reply assistance is off by default and cannot be enabled in a browser request", async () => {
+      const request = { action: "replyAssist", mode: "sample" };
+      await call("", request, 401);
+      await call(viewer, request, 403);
+      assert.equal((await call(admin)).replyAssistance, "off");
+      await call(admin, request, 403);
+      await call(creator, { ...request, mode: "ollama" }, 403);
+    });
     await t.test("X defaults to manual mode and cannot be activated or used to publish by a client", async () => {
       const status = cookie => fetch(base + "/api/hub?xAccount=1", { headers: { cookie } });
       assert.equal((await status("")).status, 401);
@@ -166,6 +174,28 @@ test(
     // Opt in only on a disposable, disconnected local test hub. The outside
     // HTTP requests must see committed fixtures, so a DB rollback is insufficient.
     if (process.env.ANRVS_TEST_MODERATION === "1") {
+      await t.test("monthly reservations respect both caps and reset with the IST month", async t => {
+        const { default: pg } = await import("pg");
+        const { reserve } = await import("../lib/reply-assist.ts");
+        const connectionString = process.env.DATABASE_URL;
+        assert.match(new URL(connectionString).hostname, /^(127\.0\.0\.1|localhost)$/);
+        const client = new pg.Client({ connectionString });
+        await client.connect();
+        t.after(() => client.end());
+        await client.query("CREATE TEMP TABLE reply_assist_usage (LIKE public.reply_assist_usage INCLUDING ALL)");
+        const limits = { perRequest: 6, monthly: 13, maxCalls: 3 };
+        const use = (month, options = limits) => reserve(client, options, month);
+        assert.deepEqual(await use("2026-12"), { calls: 1, remaining: 1 });
+        assert.deepEqual(await use("2026-12"), { calls: 2, remaining: 0 });
+        await assert.rejects(use("2026-12"), { status: 429 });
+        assert.equal((await use("2027-01")).calls, 1);
+        await assert.rejects(use("2027-01", { ...limits, maxCalls: 1 }), { status: 429 });
+        const usage = await client.query("SELECT * FROM reply_assist_usage ORDER BY month");
+        assert.deepEqual(usage.rows, [
+          { month: "2026-12", calls: 2, reserved_paise: 12 },
+          { month: "2027-01", calls: 1, reserved_paise: 6 },
+        ]);
+      });
       await t.test("expired sessions fail and a dry run preserves stale sessions and protected images", async t => {
         const {default:pg}=await import("pg");
         const connectionString=process.env.DATABASE_URL;
