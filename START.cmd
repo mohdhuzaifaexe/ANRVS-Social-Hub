@@ -16,7 +16,15 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node scripts\local.mjs
+if not "%~2"=="" exit /b 1
+if /I "%~1"=="--preview" (
+  node scripts\local.mjs --preview
+) else if "%~1"=="" (
+  node scripts\local.mjs
+) else (
+  echo Use START.cmd or START.cmd --preview
+  exit /b 1
+)
 if errorlevel 1 (
   echo Setup stopped. Check the message above. No need to extract the ZIP again.
   pause

@@ -20,6 +20,9 @@ const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = win ? "D:\\ANRVS-Social-Hub" : source;
 const stopping = process.argv.includes("--stop");
 const setupOnly = process.argv.includes("--setup-only");
+const preview = process.argv[2] === "--preview";
+const backup = process.argv[2] === "--backup-check";
+const verify = process.argv[2] === "--verify-backup";
 const port = 55437;
 const base = win
   ? join(process.env.LOCALAPPDATA, "ANRVS-Social-Hub")
@@ -91,6 +94,11 @@ const files = [
   "lib/password.mjs",
   "public/rail.svg",
   "scripts/local.mjs",
+  "scripts/backup.mjs",
+  "tests/backup.test.mjs",
+  "app/pager.tsx",
+  "lib/session.mjs",
+  "lib/retention.ts",
   "scripts/setup.mjs",
   "scripts/schema.sql",
   "tests/assistant.test.mjs",
@@ -237,6 +245,17 @@ async function database(pg) {
 async function main() {
   if (Number(process.versions.node.split(".")[0]) < 24)
     throw Error("Use Node 24.12+ or 26.");
+  if (process.argv.length !== 2 && !(verify && process.argv.length === 4) &&
+      !(process.argv.length === 3 && (stopping || setupOnly || preview || backup)))
+    throw Error("Use one supported launcher option. No service was started.");
+  if (backup || verify) {
+    const { backupCheck } = await import("./backup.mjs");
+    const pg = postgres();
+    if (pg.running()) throw Error("Close the app and stop its private database first.");
+    return backupCheck(base, pg.tool("postgres"), verify ? process.argv[3] : undefined);
+  }
+  if (preview && ![dbfile,join(data,"PG_VERSION"),join(base,"facebook.key")].every(p => existsSync(p)))
+    throw Error("Preview requires the existing ANRVS-029 installation. No database or key was created.");
   installFolder();
   if (stopping && !existsSync(join(data, "PG_VERSION"))) {
     console.log("No private database found.");
@@ -270,19 +289,20 @@ async function main() {
   process.env.DATABASE_URL = await database(pg);
   // Keep this server key outside pgdata. An existing key must survive every restart.
   const keyPath = join(base, "facebook.key");
-  if (!existsSync(keyPath))
+  if (!preview && !existsSync(keyPath))
     writeFileSync(keyPath, randomBytes(32).toString("hex"), {
       flag: "wx",
       mode: 0o600,
     });
-  process.env.ANRVS_SOCIAL_KEY = readFileSync(keyPath, "utf8").trim();
+  process.env.ANRVS_SOCIAL_KEY = preview ? "disabled" : readFileSync(keyPath, "utf8").trim();
+  process.env.ANRVS_PREVIEW = preview ? "1" : "0";
   process.env.NEXT_TELEMETRY_DISABLED = "1";
   console.log(
     "Private project database ready. Your regular PostgreSQL service is unchanged.",
   );
-  run(process.execPath, ["scripts/setup.mjs"]);
+  if (!preview) run(process.execPath, ["scripts/setup.mjs"]);
   if (setupOnly) return;
-  if (process.stdin.isTTY) {
+  if (!preview && process.stdin.isTTY) {
     const terminal = createInterface({
       input: process.stdin,
       output: process.stdout,
@@ -298,8 +318,9 @@ async function main() {
       url +
       " | Leave this window open. Press Ctrl+C to stop the app.",
   );
-  const { startScheduler } = await import(pathToFileURL(join(root,"scripts","scheduler.mjs")).href);
-  process.env.ANRVS_LOCAL_SCHEDULER = "1";
+  const startScheduler = preview ? null :
+    (await import(pathToFileURL(join(root,"scripts","scheduler.mjs")).href)).startScheduler;
+  process.env.ANRVS_LOCAL_SCHEDULER = preview ? "0" : "1";
   const child = spawn(
     process.execPath,
     [
@@ -316,6 +337,10 @@ async function main() {
   let done = false;
   let stopWorker;
   child.once("spawn", () => {
+    if (!startScheduler) {
+      console.log("Local preview. Facebook requests and scheduler disabled. Local edits still save.");
+      return;
+    }
     stopWorker = startScheduler();
     console.log("Facebook scheduler running. Only explicitly confirmed schedules can publish.");
   });

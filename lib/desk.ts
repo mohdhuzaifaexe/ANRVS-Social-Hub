@@ -205,6 +205,7 @@ export type FacebookPost = {
   shares: number | null;
 };
 export type Desk = {
+  preview?: boolean;
   unreadComments: number;
   schedules: {id:number; item:number; status:string; note:string; actor:string; due:string}[];
   facebook: {

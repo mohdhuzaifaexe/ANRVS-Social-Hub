@@ -1,4 +1,5 @@
 "use client";
+import { usePager } from "./pager";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -84,6 +85,7 @@ function Gallery({
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
+  const gallery = usePager()(matches, [query, station, author, usage, post?.station], 12, "Media");
   return (
     <>
       <div className="asset-filters">
@@ -135,7 +137,7 @@ function Gallery({
         </select>
       </div>
       <div className="asset-grid">
-        {matches.map((m) => (
+        {gallery.rows.map((m) => (
           <button
             type="button"
             className="asset-card"
@@ -156,6 +158,7 @@ function Gallery({
           </button>
         ))}
       </div>
+      {gallery.controls}
       {!matches.length && (
         <div className="empty">
           <Images />

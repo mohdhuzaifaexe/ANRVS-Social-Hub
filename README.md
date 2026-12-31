@@ -463,3 +463,31 @@ Use **Comments → Needs review** to check possible Hindi/Hinglish abuse, suspec
 5. The original writer can reopen an approved, unsent and unscheduled version, then edit and submit it for independent review. Only that version loses approval. Scheduled, shared and uncertain deliveries keep their existing safeguards. Installing this update leaves prior approvals intact. Legacy photo links show pending rights until reviewed. For a pending review without rights, request changes so the writer can complete the draft.
 
 The schema upgrade is additive and repeatable. Apply it before opening the new build. Use only disposable databases for integration tests. No new dependencies are required.
+
+## Local restore drill and retention preview (ANRVS-030)
+
+Keep the app on localhost. Hosted readiness is incomplete until the owner verifies a real restore and reviews access, hosting, domain, cost, data location and retention. No schema migration or package installation is needed over a working 029 setup.
+
+### Preview the patch
+
+Check the calendar first. Choose a quiet time with no scheduled work due and close the running app and scheduler with Ctrl+C. Use the same Windows account as before. From the project folder, run `.\START.cmd --preview` and check for the **Local preview** banner. This uses the existing local database. Local edits still save. Preview skips schema setup, does not load the Facebook key or scheduler and blocks Facebook requests and schedule changes on the server. It cannot stop a scheduler running elsewhere. Ordinary `.\START.cmd` starts the scheduler again.
+
+Open **Team → Retention preview** as admin. Enter a hypothetical age in days, then select **Dry run**. The cutoff uses elapsed 24-hour days and displays in IST. The report counts expired sessions and invites by expiry, and old General images by upload time. It excludes station images, crops, crop sources, attachments, schedule images and detected local references. Review free text and external links manually. No deletion or saved policy is part of the report. All items, station history, evidence, schedules and delivery records stay intact. Any purge needs a separate decision. Members, media and workspace lists page through the filtered local snapshot. The server still returns full metadata for search and related records.
+
+### Private offline backup and verification
+
+Use only the trusted, standalone database created by this launcher. Keep the machine offline for the drill. Close the app and all workers first. Store separate private, encrypted copies of the matching `facebook.key` and `connection.txt` from `%LOCALAPPDATA%\ANRVS-Social-Hub`. Neither is included in the database backup. Keep them outside the project and separate from the backup. Never send keys, credentials, backup files, private reports or screenshots of secrets to anyone.
+
+Use a regular Windows account, a private local drive with space for at least two extra copies of pgdata plus working space, and the matching PostgreSQL installation. In PowerShell, run
+
+```powershell
+Set-Location 'D:\ANRVS-Social-Hub' -ErrorAction Stop
+node .\scripts\local.mjs --stop
+if ($LASTEXITCODE -eq 0) { node .\scripts\local.mjs --backup-check }
+```
+
+Keep the app and database stopped throughout. Never remove a lock file. The tool rejects running clusters, external tablespaces and links. It creates a restricted folder under `%LOCALAPPDATA%\ANRVS-Social-Hub\backups`. This is a sensitive, unencrypted physical copy of the whole private cluster. Move a verified copy to separately protected encrypted storage for disaster recovery. A backup on the same disk alone cannot cover disk loss.
+
+The check compares file fingerprints and opens two temporary copies in turn in PostgreSQL single-user mode, without a listening server, Hub or scheduler. It compares schema markers, roles, station history, draft, schedule and delivery counts, and checks stored image hashes. The original and backup are never started by this check. Each run writes a local check report with UTC times, elapsed time, result, mismatches and rollback guidance. A failed or missing report means unverified. To repeat on a trusted backup while stopped, run `node .\scripts\local.mjs --verify-backup YOUR_BACKUP_ID` using the exact generated folder name. A repeat compares with the saved manifest, independent of later edits to the live database. The manifest detects accidental changes. Only use your own trusted files.
+
+**Rollback**. A drill removes its temporary copies only. If it fails, leave the original and last verified backup intact. Fix space, access, schema or version issues before retrying. A real recovery requires separate approval. Keep the app and scheduler stopped, preserve the current cluster under a different name and restore into a fresh private location on a compatible system with the same PostgreSQL major version. Validate the copy and matching private credentials offline, reconcile every pending or uncertain delivery and invalidate stale sessions before reopening access. If validation fails, revert to the preserved cluster and its original credentials. Never merge two data directories or automatically replay scheduled posts.

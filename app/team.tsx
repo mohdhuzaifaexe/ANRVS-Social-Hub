@@ -1,6 +1,8 @@
 "use client";
+import { usePager } from "./pager";
 
 import { useState } from "react";
+import type { RetentionReport } from "../lib/retention";
 import type { Desk } from "../lib/desk";
 import { KeyRound, ShieldCheck, Users } from "lucide-react";
 
@@ -32,6 +34,7 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
   const visible = members.filter((m) =>
     m.name.includes(query.trim().toLowerCase()),
   );
+  const roster = usePager()(visible, [query], 10, "Member");
   const active = members.filter((m) => m.active).length;
   return (
     <div className="grid team-grid">
@@ -53,7 +56,7 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
             onChange={(e) => setQuery(e.target.value)}
           />
           {!visible.length && <p>No matching members.</p>}
-          {visible.map((m) => {
+          {roster.rows.map((m) => {
             const manage = (operation: string, role?: string) => {
               const prompt =
                 operation === "role"
@@ -158,6 +161,7 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
               </article>
             );
           })}
+          {roster.controls}
         </section>
         <section className="panel">
           <h2>
@@ -282,6 +286,7 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
         </section>
       </div>
       <div className="team-stack">
+        {me.role === "Admin" && <Retention />}
         {me.role === "Admin" && (
           <form
             className="panel"
@@ -364,5 +369,62 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
         </section>
       </div>
     </div>
+  );
+}
+
+function Retention() {
+  const [days, setDays] = useState("");
+  const [report, setReport] = useState<RetentionReport | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <section className="panel retention">
+      <h2>Retention preview</h2>
+      <p>Try an age limit for this check. No policy is saved and nothing is deleted.</p>
+      <form onSubmit={async e => {
+        e.preventDefault();
+        setWaiting(true);
+        setReport(null);
+        setError("");
+        try {
+          const response = await fetch("/api/hub?retentionDays=" + encodeURIComponent(days),
+            { cache: "no-store" });
+          const result = await response.json();
+          if (!response.ok) throw Error(result.error || "Check your session and retry.");
+          setReport(result);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not run the check.");
+        } finally {
+          setWaiting(false);
+        }
+      }}>
+        <label>Older than (days)
+          <input type="number" min={1} max={36500} step={1} required value={days}
+            disabled={waiting} onChange={e => {
+              setDays(e.target.value);
+              setReport(null);
+              setError("");
+            }} />
+        </label>
+        <button className="primary" disabled={waiting}>{waiting ? "Checking…" : "Dry run"}</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {report && (
+        <div role="status">
+          <p><b>Before {date(report.cutoff)}</b></p>
+          <ul>
+            <li>{report.sessions} sessions expired before this date</li>
+            <li>{report.invites} invites expired before this date</li>
+            <li>{report.images} unused General images for review ({Number(report.bytes).toLocaleString("en-IN")} bytes)</li>
+          </ul>
+          <p>Protected · {report.history} station records · {report.open} open items · {report.unresolved} items with pending or uncertain delivery</p>
+          <small>Counts can overlap. Check external references manually. All drafts, schedules, evidence records, linked images and crops are excluded.</small>
+        </div>
+      )}
+      <details>
+        <summary>Backup and hosted access</summary>
+        <p>Keep this workspace local. Follow the offline restore drill in README.md and review the private report before considering hosting.</p>
+      </details>
+    </section>
   );
 }

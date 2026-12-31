@@ -1,3 +1,5 @@
+import { sessionOptions } from "../../../lib/session.mjs";
+import { retentionPreview } from "../../../lib/retention";
 import { NextRequest, NextResponse } from "next/server";
 import { Pool, type PoolClient } from "pg";
 import {
@@ -294,6 +296,13 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
+    const days = req.nextUrl.searchParams.getAll("retentionDays");
+    if (days.length) {
+      if (me.role !== "Admin") throw new Problem("Admin access required.", 403);
+      if (days.length !== 1 || !/^[1-9][0-9]{0,4}$/.test(days[0]) || Number(days[0]) > 36500)
+        throw new Problem("Enter a whole number of days from 1 to 36500.");
+      return json(await retentionPreview(c, Number(days[0])));
+    }
     const inbox = req.nextUrl.searchParams.get("facebookInbox");
     if (inbox !== null) return json(await inboxSnapshot(c, me, inbox));
     const post = req.nextUrl.searchParams.get("facebookThread");
@@ -350,7 +359,7 @@ export async function GET(req: NextRequest) {
           FROM items i JOIN members m ON m.id=i.author
           LEFT JOIN post_plans p ON p.item=i.id
           LEFT JOIN LATERAL (SELECT * FROM facebook_schedules WHERE item=i.id ORDER BY id DESC LIMIT 1) job ON true
-          LEFT JOIN members owner ON owner.id=job.actor ORDER BY i.updated DESC`,
+          LEFT JOIN members owner ON owner.id=job.actor ORDER BY i.updated DESC,i.id DESC`,
       )
     ).rows;
     const events = (
@@ -380,7 +389,7 @@ export async function GET(req: NextRequest) {
     const log = (
       await c.query(`SELECT l.*, to_char(l.document_date,'YYYY-MM-DD') AS document_date,
       to_char(l.follow_up,'YYYY-MM-DD') AS follow_up, m.name AS editor
-      FROM station_log l JOIN members m ON m.id=l.actor ORDER BY l.updated DESC, l.revision DESC`)
+      FROM station_log l JOIN members m ON m.id=l.actor ORDER BY l.updated DESC, l.revision DESC, l.topic`)
     ).rows;
     const campaigns = (
       await c.query(`SELECT id,name,goal,revision,
@@ -401,6 +410,7 @@ export async function GET(req: NextRequest) {
         to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
         FROM facebook_schedules s JOIN members m ON m.id=s.actor
         WHERE s.status<>'Scheduled' ORDER BY s.updated DESC,s.id DESC LIMIT 50`)).rows,
+      preview: process.env.ANRVS_PREVIEW === "1",
       facebook: await facebookStatus(c),
       campaigns,
       media,
@@ -639,13 +649,7 @@ export async function POST(req: NextRequest) {
         id,
       ]);
       const res = json({ ok: true });
-      res.cookies.set("hub_session", token, {
-        sameSite: "strict",
-        httpOnly: true,
-        secure: req.nextUrl.protocol === "https:",
-        path: "/",
-        maxAge: 43200,
-      });
+      res.cookies.set("hub_session", token, sessionOptions(req.nextUrl.protocol));
       return res;
     }
     const me = await current(req, c);
@@ -661,6 +665,8 @@ export async function POST(req: NextRequest) {
       if (action === "facebookDraftBatch") return draftBatch(c, me, input);
       if (action === "facebookModerate" || action === "facebookAuthorReview" || action === "facebookInboxSeen" || action === "facebookAssignComment" || action === "facebookOwnComment")
         return json(await manageInbox(c, me, input));
+      if (process.env.ANRVS_PREVIEW === "1")
+        throw new Problem("Facebook and scheduling are disabled in local preview.", 403);
       if (
         action === "facebookSchedulePost" ||
         action === "facebookCancelSchedule"

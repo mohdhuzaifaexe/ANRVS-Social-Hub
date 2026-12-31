@@ -2,7 +2,7 @@ import sharp from "sharp";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { random } from "../lib/password.mjs";
+import { digest, random } from "../lib/password.mjs";
 const base = process.env.HUB_URL,
   password = process.env.TEST_ADMIN_PASSWORD;
 test(
@@ -48,6 +48,19 @@ test(
       creator = await member("Creator");
       viewer = await member("Viewer");
       await call(reviewer, { action: "invite", role: "Reviewer" }, 403);
+    });
+    const retention = (cookie, days="30") => fetch(base+"/api/hub?retentionDays="+days, {headers:{cookie}});
+    await t.test("retention is an admin-only, aggregate, uncached dry run", async () => {
+      assert.equal((await retention("")).status,401);
+      for (const cookie of [creator,viewer,reviewer])
+        assert.equal((await retention(cookie)).status,403);
+      for (const invalid of ["","0","-1","1.5","36501","30&retentionDays=1"])
+        assert.equal((await retention(admin,invalid)).status,400);
+      const response=await retention(admin);
+      assert.equal(response.status,200);
+      assert.match(response.headers.get("cache-control"),/no-store/);
+      const result=await response.json();
+      assert.deepEqual(Object.keys(result).sort(),["bytes","cutoff","history","images","invites","open","sessions","unresolved"]);
     });
     await t.test("Page status is visible to teammates and management is admin-only", async () => {
       const state = (await call(viewer)).facebook;
@@ -125,6 +138,38 @@ test(
     // Opt in only on a disposable, disconnected local test hub. The outside
     // HTTP requests must see committed fixtures, so a DB rollback is insufficient.
     if (process.env.ANRVS_TEST_MODERATION === "1") {
+      await t.test("expired sessions fail and a dry run preserves stale sessions and protected images", async t => {
+        const {default:pg}=await import("pg");
+        const connectionString=process.env.DATABASE_URL;
+        assert.match(new URL(connectionString).hostname,/^(127\.0\.0\.1|localhost)$/);
+        const db=new pg.Client({connectionString});
+        await db.connect();
+        const token=random(), owner=(await call(admin)).me.id;
+        const ids=[];
+        t.after(async()=>{
+          try {
+            await db.query("DELETE FROM sessions WHERE token=$1",[digest(token)]);
+            await db.query("DELETE FROM media WHERE id=ANY($1::int[])",[ids]);
+          } finally { await db.end(); }
+        });
+        const initial=await (await retention(admin)).json();
+        await db.query("INSERT INTO sessions(token,member,expires) VALUES($1,$2,now()-interval '40 days')",[digest(token),owner]);
+        await call("hub_session="+token,null,401);
+        for (const station of [null,"Tanda"]) {
+          const image=randomBytes(24);
+          const row=await db.query(`INSERT INTO media(station,uploader,filename,caption,alt,format,width,height,bytes,
+            original_hash,image_hash,image,thumbnail,uploaded)
+            VALUES($1,$2,'dry-run-test.png','','test','png',1,1,24,$3,$3,$4,$4,now()-interval '40 days') RETURNING id`,
+            [station,owner,digest(image),image]);
+          ids.push(row.rows[0].id);
+        }
+        for (let n=0;n<2;n++) {
+          const result=await (await retention(admin)).json();
+          assert.equal(result.sessions,initial.sessions+1);
+          assert.equal(result.images,initial.images+1);
+          assert.equal(Number(result.bytes),Number(initial.bytes)+24);
+        }
+      });
       await t.test("local moderation persists across users, rolls back stale batches and retires approvals", async (t) => {
         const { default: pg } = await import("pg");
         const connectionString = process.env.DATABASE_URL;

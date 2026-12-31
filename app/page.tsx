@@ -1,4 +1,5 @@
 "use client";
+import { usePager } from "./pager";
 import { useEffect, useState } from "react";
 import {
   Mark,
@@ -160,6 +161,7 @@ export default function Home() {
     [advanced, setAdvanced] = useState(false);
   const [toast, setToast] = useState("");
   const [all, setAll] = useState(false);
+  const paginateItems = usePager();
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 3000);
@@ -600,7 +602,7 @@ export default function Home() {
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
-  const show =
+  const compactList =
     page === 0 &&
     !all &&
     !filter &&
@@ -608,9 +610,10 @@ export default function Home() {
     !query &&
     !channel &&
     !author &&
-    !category
-      ? visible.slice(0, 6)
-      : visible;
+    !category;
+  const itemPage = paginateItems(visible,
+    [page, all, filter, station, query, channel, author, category], 20, "Workspace");
+  const show = compactList ? visible.slice(0, 6) : itemPage.rows;
   const own = item?.author === me.id,
     edit = own && ["Draft", "Changes"].includes(item!.state);
   const change = (action: string, extra = {}) =>
@@ -767,6 +770,11 @@ export default function Home() {
               </button>
             )}
         </header>
+        {desk.preview && (
+          <p className="preview-notice" role="status">
+            Local preview · Facebook requests and scheduler off · Local changes still save
+          </p>
+        )}
         {!open && alert}
         {page === 0 && (
           <>
@@ -959,7 +967,8 @@ export default function Home() {
                   <ChevronRight />
                 </button>
               ))}
-              {visible.length > show.length && (
+              {!compactList && itemPage.controls}
+              {compactList && visible.length > show.length && (
                 <button className="text show-all" onClick={() => setAll(true)}>
                   View all {visible.length} items <ChevronRight />
                 </button>
