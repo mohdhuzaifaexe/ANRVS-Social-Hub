@@ -110,6 +110,80 @@ test(
       await call(admin,{...cmd,entries:[{...row,body:"x".repeat(1201)}]},400);
       await call(admin,{...cmd,entries:[]},400);
     });
+    await t.test("moderation rejects read-only roles, stale comments and forged decisions", async () => {
+      const cmd = {
+        action: "facebookModerate", pageId: "1", revision: 1, postId: "1_2",
+        commentId: "2_3", version: 0, synced: new Date().toISOString(),
+        decisionVersion: 0, decision: "Ignore",
+      };
+      await call(creator, cmd, 403);
+      await call(viewer, cmd, 403);
+      await call(reviewer, cmd, 409);
+      await call(admin, { ...cmd, decision: "Delete" }, 400);
+      await call(admin, { ...cmd, actor: 99 }, 400);
+    });
+    // Opt in only on a disposable, disconnected local test hub. The outside
+    // HTTP requests must see committed fixtures, so a DB rollback is insufficient.
+    if (process.env.ANRVS_TEST_MODERATION === "1") {
+      await t.test("local moderation persists across users, rolls back stale batches and retires approvals", async (t) => {
+        const { default: pg } = await import("pg");
+        const connectionString = process.env.DATABASE_URL;
+        assert.match(new URL(connectionString).hostname, /^(127\.0\.0\.1|localhost)$/);
+        const db = new pg.Client({ connectionString });
+        await db.connect();
+        t.after(async () => { await db.end(); });
+        const synced = new Date().toISOString();
+        const comments = ["23","24","25"].map(id => ({
+          id, text: "Sample " + id, created: synced, arrival: 1, hidden: false,
+          truncated: false, replyCheck: { checked: synced, complete: true, found: false },
+        }));
+        const pageId = "7001", postId = "7001_22";
+        const fixture = await db.query(
+          `UPDATE facebook_connection SET page_id=$1, name='Local fixture',
+           status='Verified', secret=$2, feed=$3, comment_threads=$4, inbox_seq=1
+           WHERE slot=1 AND status='Disconnected' AND revision=1 AND comment_threads='{}' AND feed='[]'
+           RETURNING revision`,
+          [pageId, Buffer.from("fixture"), JSON.stringify([{id:postId,text:"Sample"}]),
+           JSON.stringify({[postId]:{comments,synced}})],
+        );
+        assert.equal(fixture.rowCount, 1);
+        const key = (id) => [pageId, postId, id].join(":");
+        const inbox = {pageId,postId,revision:1,synced,version:0};
+        const cmd = {...inbox, action:"facebookModerate", decision:"Ignore", decisionVersion:0, commentId:"24"};
+        await call(creator, {...inbox,action:"facebookAuthorReview",commentId:"24",
+          profileVersion:0,reviewVersion:0,checked:true});
+        const snapshot = async cookie => (await fetch(base+"/api/hub?facebookInbox=1",{headers:{cookie}})).json();
+        assert.equal((await call(viewer)).unreadComments,3);
+        const race = await Promise.all([admin, reviewer].map(cookie =>
+          fetch(base + "/api/hub", {method:"POST",headers:{origin:base,"content-type":"application/json",cookie},body:JSON.stringify(cmd)})));
+        assert.deepEqual(race.map(res=>res.status).sort(), [200,409]);
+        assert.equal((await call(viewer)).unreadComments,2);
+        assert.equal((await snapshot(viewer)).threads[postId].comments[1].moderation.action,"Ignore");
+        assert.deepEqual((await snapshot(reviewer)).reviews,{});
+        assert.equal((await snapshot(creator)).reviews[postId+":24"].checked,true);
+        const linked = (id) => ({...draft,category:"Feedback",facebook_comment:key(id),incoming:"Sample "+id});
+        await call(creator,{action:"create",draft:linked("24")},409);
+        const batch = {action:"facebookDraftBatch",pageId,revision:1,target:"Draft",
+          entries:["23","24"].map(id=>({key:key(id),synced,checked:synced,
+            assignmentVersion:0,station:"Tanda",body:"Test",reviewed:false}))};
+        await call(creator,batch,409);
+        assert.ok(!(await call(creator)).items.some(item=>item.facebook_comment===key("23")));
+        const {id}=await call(creator,{action:"create",draft:linked("25")});
+        await call(creator,{action:"submit",id,revision:1});
+        await call(reviewer,{action:"approve",id,revision:2});
+        await call(reviewer,{...cmd,commentId:"25"});
+        await call(creator,{action:"submit",id,revision:4},409);
+        await call(admin,{...cmd,commentId:"25",decision:"Restore",version:1,decisionVersion:1});
+        const item=(await call(creator)).items.find(i=>i.id===id);
+        assert.equal(item.state,"Draft");
+        assert.equal(item.body,draft.body);
+        assert.equal(item.comment_blocked,false);
+        assert.equal(item.revision,5);
+        assert.equal((await db.query("SELECT * FROM facebook_moderation WHERE page_id=$1",[pageId])).rowCount,3);
+        await db.query(`UPDATE facebook_connection SET page_id=NULL,name=NULL,status='Disconnected',
+          secret=NULL,feed='[]',comment_threads='{}',inbox_seq=0,revision=revision+1 WHERE page_id=$1`,[pageId]);
+      });
+    }
     await t.test("the post author can withdraw approval, with fresh review required", async () => {
       const { id } = await call(creator, {
         action: "create",

@@ -1451,7 +1451,10 @@ export default function Home() {
                     </section>
                   )}
                   {item.note && <p>Reviewer feedback — {item.note}</p>}
-                  {edit && (
+                  {item.comment_blocked && (
+                    <p className="fb-warning">Reply paused by team moderation. Check Comments before continuing.</p>
+                  )}
+                  {edit && !item.comment_blocked && (
                     <div className="row">
                       <button onClick={() => setDraft(item)}>
                         <PenLine /> Edit
@@ -1509,7 +1512,7 @@ export default function Home() {
                     ) : (
                       <p>Waiting for another reviewer or admin.</p>
                     ))}
-                  {item.state === "Approved" && write && (
+                  {item.state === "Approved" && write && (!item.comment_blocked || item.facebook_delivery === "Unconfirmed") && (
                     <>
                       {(canReopenFacebookReply(item, me) || canReopenFacebookPost(item, me)) && (
                         <button
@@ -1524,7 +1527,7 @@ export default function Home() {
                           <PenLine /> Reopen for editing
                         </button>
                       )}
-                      {(item.facebook_comment || (item.kind === "Post" && item.platform === "Facebook")) && (
+                      {!item.comment_blocked && (item.facebook_comment || (item.kind === "Post" && item.platform === "Facebook")) && (
                         <FacebookDelivery
                           key={[
                             item.id,

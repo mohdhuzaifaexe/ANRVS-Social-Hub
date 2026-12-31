@@ -29,6 +29,12 @@ function store() {
     row,
     events,
     async query(sql, values) {
+      if (sql.startsWith("SELECT DISTINCT ON (comment_id)")) return { rows: [] };
+      if (sql.startsWith("INSERT INTO facebook_moderation")) {
+        (row.decisions ??= []).push(values);
+        return { rowCount: 1, rows: [{ happened: new Date() }] };
+      }
+      if (sql.startsWith("UPDATE items SET comment_blocked")) return { rowCount: 0 };
       if (sql.startsWith("DELETE FROM facebook_author_reviews") ||
           sql.startsWith("UPDATE facebook_author_reviews")) return { rows: [] };
       if (sql.startsWith("SELECT comment_threads"))
@@ -1879,4 +1885,70 @@ test("resync keeps unchanged reviews, resets edits and drops absent or own comme
   assert.deepEqual(await run([{ ...edit, from: page }]), [drop]);
   await run([message]);
   assert.deepEqual(await run([]), [drop]);
+});
+
+test("team moderation is local, versioned and separate from private checks", async () => {
+  const db = await commentStore();
+  const load = () => ({data: [message]});
+  await importThread(db, load);
+  const thread = () => db.row.comment_threads[original.id];
+  const cmd = {action:"facebookModerate", pageId:page.id, revision:db.row.revision,
+    postId:original.id, commentId:message.id, version:0, synced:thread().synced,
+    decision:"Ignore", decisionVersion:0};
+  for (const role of ["Creator","Viewer"])
+    await assert.rejects(manageInbox(db,{...admin,role},cmd),{status:403});
+  for (const invalid of [{synced:"old"},{decisionVersion:1},{decision:"Restore"},{pageId:"44"}])
+    await assert.rejects(manageInbox(db,admin,{...cmd,...invalid}),{status:409});
+  await manageInbox(db,{...admin,role:"Reviewer"},cmd);
+  await assert.rejects(manageInbox(db,admin,cmd),{status:409});
+  assert.equal(thread().comments[0].moderation.action,"Ignore");
+  assert.equal(db.row.decisions.length,1);
+  assert.ok(!JSON.stringify(db.row.decisions).includes(message.message));
+  const key = [page.id, original.id, message.id].join(":");
+  await assert.rejects(checkComment(db,key,message.message),{status:409});
+  await importThread(db,load);
+  assert.equal(thread().comments[0].moderation.action,"Ignore");
+  await assert.rejects(importThread(db,()=>{throw new PageError("test",502)}),{status:502});
+  assert.equal(thread().comments[0].moderation.action,"Ignore");
+  await manageInbox(db,admin,{...cmd,version:1,decisionVersion:1,decision:"Restore",synced:thread().synced});
+  await checkComment(db,key,message.message);
+  assert.equal(thread().comments[0].replyCheck,undefined);
+  await importThread(db,()=>({data:[{...message,message:"Edited content"}]}));
+  assert.equal(thread().comments[0].moderation.action,"Changed");
+  assert.equal(thread().comments[0].moderation.version,3);
+  await assert.rejects(checkComment(db,key,"Edited content"),{status:409});
+});
+
+test("moderation blocks an approved direct send before any write, including the second lock",async()=>{
+  for (const late of [false,true]) {
+    const f = await delivery();
+    const pause = () => { f.db.row.comment_threads[original.id].comments[0].moderation = { action: "Ignore" }; };
+    if (!late) pause();
+    await assert.rejects(f.run(undefined,admin,async()=>{pause();return admin}),{status:409});
+    assert.equal(f.writes.length,0);
+  }
+});
+
+test("import masks formatted private data before truncation and storage", async () => {
+  const db = await commentStore();
+  const samples = ["P.N.R.", "example @ example.invalid", "0000\u200b000000", "x".repeat(3200)+" पी एन आर"];
+  await importThread(db,()=>({data:samples.map((text,i)=>({...message,id:String(104+i),message:text}))}));
+  for (const c of db.row.comment_threads[original.id].comments) {
+    assert.equal(c.hidden,true);
+    assert.equal(c.text,"[Possible phone, PNR or email hidden]");
+  }
+});
+
+test("a suspicious comment needs a team review before a single draft", async () => {
+  const db = await commentStore();
+  const text = "Free money";
+  await importThread(db, () => ({ data: [{ ...message, message: text }] }));
+  const key = [page.id, original.id, message.id].join(":");
+  await assert.rejects(checkComment(db, key, text), { status: 409 });
+  await manageInbox(db, admin, {
+    action: "facebookModerate", pageId: page.id, revision: db.row.revision,
+    postId: original.id, commentId: message.id, version: 0, decisionVersion: 0,
+    synced: db.row.comment_threads[original.id].synced, decision: "Allow",
+  });
+  await checkComment(db, key, text);
 });

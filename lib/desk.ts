@@ -81,6 +81,7 @@ export type Campaign = {
   revision: number;
 };
 export type Item = Draft & {
+  comment_blocked?: boolean;
   schedule_status?: "Scheduled" | "Cancelled" | "Failed" | "Published" | "Unconfirmed" | "Recorded" | null;
   schedule_note?: string | null;
   schedule_admin?: string | null;
@@ -162,6 +163,7 @@ export type Entry = {
   source_checked: boolean;
 };
 export type FacebookComment = {
+  moderation?: { action: "Ignore" | "Restore" | "Allow" | "Changed"; version: number; actor: number; at: string; reason: keyof typeof import("./moderation.mjs").labels };
   own?: "Page" | "Profile" | "Manual";
   authorUnknown?: boolean;
   arrival?: number;

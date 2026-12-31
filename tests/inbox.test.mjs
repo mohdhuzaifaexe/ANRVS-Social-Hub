@@ -553,3 +553,35 @@ test("checked-only rows scope reply preparation, Page checks and metrics indepen
   assert.equal(data.seen, 2);
   assert.equal(authorMatches(rows().find((row) => row.key === r.key), "Checked by me"), false);
 });
+
+test("local flags separate abuse, links and repeated promotions from criticism and agreement", () => {
+  const { data, rows } = setup();
+  data.threads["88_1"].comments = [
+    "सब झूठ है", "Haa bilkul", "चूतिया", "Gandu!", "https://bit.ly/example",
+    "Earn daily", "earn daily", "Haa bilkul", "https://indianrailways.gov.in/",
+  ].map((text, i) => ({ ...comments[0], text, id: String(i) }));
+  data.threads["88_2"].comments = [];
+  const list = rows();
+  assert.deepEqual(list.filter(r => matches(r, "Needs review")).map(r => r.reason),
+    ["abuse", "abuse", "link", "repeat", "repeat"]);
+  for (const text of ["पी एन आर", "०००००-०००००", "user @ example.invalid", "P.N.R", "00000\u200b00000"])
+    assert.equal(privateReply(text), true);
+});
+
+test("ignored comments have a separate queue and never affect badges, metrics or reply preparation", () => {
+  const { data, rows } = setup();
+  const now = Date.now();
+  data.threads["88_2"].comments[0] = {
+    ...comments[2], moderation: { action: "Ignore" },
+    replyCheck: { found: false, complete: true, checked: new Date(now).toISOString() },
+  };
+  const list = rows(), row = list.find(r => r.comment.id === "2");
+  assert.equal(matches(row, "Ignored"), true);
+  for (const filter of ["All", "Pending", "Replied", "New", "Questions", "Needs review"])
+    assert.equal(matches(row, filter), false);
+  assert.equal(row.unread, false);
+  assert.equal(responseStats(list).pending, 3);
+  assert.equal(batchEligible(row.comment, now), false);
+  assert.equal(batchSuggestion(row), "");
+  assert.deepEqual(replyBatches([row], "all", now), []);
+});

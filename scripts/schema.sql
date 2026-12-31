@@ -206,3 +206,15 @@ CREATE INDEX IF NOT EXISTS facebook_author_reviews_member ON facebook_author_rev
 ALTER TABLE station_log
   ADD COLUMN IF NOT EXISTS follow_up date,
   ADD COLUMN IF NOT EXISTS source_checked boolean NOT NULL DEFAULT false;
+
+-- ANRVS-028. Team decisions survive feed rotation. No message or visitor data.
+CREATE TABLE IF NOT EXISTS facebook_moderation (
+  page_id text NOT NULL, post_id text NOT NULL, comment_id text NOT NULL,
+  version integer NOT NULL CHECK (version > 0),
+  actor integer NOT NULL REFERENCES members(id),
+  action text NOT NULL CHECK (action IN ('Ignore','Restore','Allow','Changed')),
+  reason text NOT NULL,
+  happened timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(page_id,post_id,comment_id,version)
+);
+ALTER TABLE items ADD COLUMN IF NOT EXISTS comment_blocked boolean NOT NULL DEFAULT false;

@@ -56,6 +56,7 @@ const files = [
   "tests/reply-guide.test.mjs",
   "app/comments.css",
   "lib/inbox.ts",
+  "lib/moderation.mjs",
   "tests/inbox.test.mjs",
   "app/facebook-delivery.tsx",
   "app/accounts.css",

@@ -387,7 +387,9 @@ export async function GET(req: NextRequest) {
          CROSS JOIN members m CROSS JOIN LATERAL jsonb_each(f.comment_threads) t
          CROSS JOIN LATERAL jsonb_array_elements(t.value->'comments') e
          WHERE f.slot=1 AND f.page_id IS NOT NULL AND m.id=$1
-         AND NOT (e.value ? 'own') AND (e.value->>'arrival')::int > m.facebook_seen`, [me.id]
+         AND NOT (e.value ? 'own')
+         AND (e.value #>> '{moderation,action}') IS DISTINCT FROM 'Ignore'
+         AND (e.value->>'arrival')::int > m.facebook_seen`, [me.id]
       )).rows[0].total,
       schedules: (await c.query(`SELECT s.id,s.item,s.status,s.note,m.name AS actor,
         to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
@@ -651,7 +653,7 @@ export async function POST(req: NextRequest) {
           403,
         );
       if (action === "facebookDraftBatch") return draftBatch(c, me, input);
-      if (action === "facebookAuthorReview" || action === "facebookInboxSeen" || action === "facebookAssignComment" || action === "facebookOwnComment")
+      if (action === "facebookModerate" || action === "facebookAuthorReview" || action === "facebookInboxSeen" || action === "facebookAssignComment" || action === "facebookOwnComment")
         return json(await manageInbox(c, me, input));
       if (
         action === "facebookSchedulePost" ||
@@ -1045,8 +1047,11 @@ export async function POST(req: NextRequest) {
       ];
       if (d.facebook_comment && (d.kind !== "Reply" || d.platform !== "Facebook"))
         throw new Problem("A Facebook comment requires a Facebook reply.");
+      if (d.facebook_comment) {
+        await checkComment(c, d.facebook_comment, d.incoming);
+        if (privateReply(d.body)) throw new Problem("Remove private contact details from this reply.");
+      }
       if (action === "create") {
-        if (d.facebook_comment) await checkComment(c, d.facebook_comment, d.incoming);
         const id = (
           await c.query(
             "INSERT INTO items(kind,platform,station,title,category,body,incoming,source,author,facebook_comment) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
@@ -1081,6 +1086,8 @@ export async function POST(req: NextRequest) {
     ).rows[0];
     if (!row || row.revision !== input.revision)
       throw new Problem("This item has changed. Refresh the workspace.", 409);
+    if (row.comment_blocked && !(action === "shared" && row.facebook_delivery === "Unconfirmed"))
+      throw new Problem("This reply is paused. Check moderation in Comments.", 409);
     if (row.kind === "Post" && row.platform === "Facebook" &&
       (await c.query("SELECT 1 FROM facebook_schedules WHERE item=$1 AND status='Scheduled'", [id])).rowCount)
       throw new Problem("Ask an admin to cancel Facebook scheduling before changing this post.", 409);

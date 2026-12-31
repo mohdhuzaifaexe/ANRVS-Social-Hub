@@ -1,3 +1,4 @@
+import { blocked, ignored, privateReply as containsContact, reasonFor, reviewReason } from "./moderation.mjs";
 import {
   createCipheriv,
   createDecipheriv,
@@ -520,12 +521,6 @@ async function probeReplies(
   }
 }
 
-function containsContact(text: string) {
-  return /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
-    text,
-  );
-}
-
 // Compare in memory only. Do not persist an actor ID, name or per-visitor hash.
 const actorField = z.object({ id: idSchema }).catch({ id: "" }).optional();
 function profileKey(page: string, profile: string) {
@@ -624,7 +619,14 @@ async function readComments(
 }
 
 function visibleThread(thread: CommentThread) {
-  return { synced: thread.synced, comments: thread.comments.filter((c) => !c.own) };
+  // Mask legacy cached messages too, even before the next import.
+  return {
+    synced: thread.synced,
+    comments: thread.comments.filter(c => !c.own).map(c =>
+      c.hidden || containsContact(c.text)
+        ? { ...c, hidden: true, text: "[Possible phone, PNR or email hidden]" }
+        : c),
+  };
 }
 
 // Each personal review is private to the signed-in member. The connection row
@@ -702,11 +704,80 @@ export async function inboxSnapshot(
   return { ...rest, threads: visible, counts, manual, linked, version };
 }
 
+// The caller holds the connection row lock. Cache only the latest event on
+// the comment. The append-only log also survives feed rotation and reconnects.
+type Decision = NonNullable<FacebookComment["moderation"]>;
+async function recordDecision(
+  c: PoolClient, actor: number, page: string, post: string,
+  target: FacebookComment, action: Decision["action"], reason: Decision["reason"],
+) {
+  const version = (target.moderation?.version ?? 0) + 1;
+  const result = await c.query(
+    `INSERT INTO facebook_moderation(page_id,post_id,comment_id,version,actor,action,reason)
+     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING happened`,
+    [page, post, target.id, version, actor, action, reason],
+  );
+  if (!result.rowCount) throw new PageError("Decision changed. Refresh the inbox.", 409);
+  target.moderation = {
+    version, actor, action, reason, at: result.rows[0].happened.toISOString(),
+  };
+  // A reserved/uncertain send must never turn back into a sendable draft.
+  // Keep the writer's text and feedback. Invalidate any open editor or review.
+  await c.query(
+    `UPDATE items SET comment_blocked=$2, revision=revision+1, updated=clock_timestamp(),
+       state=CASE WHEN $2 AND state IN ('Approved','In review')
+         AND facebook_delivery IS DISTINCT FROM 'Unconfirmed' THEN 'Draft' ELSE state END
+     WHERE facebook_comment=$1 AND state <> 'Shared'`,
+    [[page, post, target.id].join(":"), blocked(target)],
+  );
+}
+
+async function refreshModeration(
+  c: PoolClient, me: Member, page: string, post: string,
+  prior: CommentThread | undefined, comments: FacebookComment[],
+) {
+  const returning = comments.filter(x => !prior?.comments.some(y => y.id === x.id));
+  const history = new Map<string, Decision>();
+  if (returning.length) {
+    const result = await c.query(
+      `SELECT DISTINCT ON (comment_id) comment_id, version, actor, action, reason, happened AS at
+       FROM facebook_moderation WHERE page_id=$1 AND post_id=$2 AND comment_id=ANY($3::text[])
+       ORDER BY comment_id, version DESC`,
+      [page, post, returning.map(x => x.id)],
+    );
+    for (const { comment_id, ...entry } of result.rows) history.set(comment_id, entry as Decision);
+  }
+  for (const comment of comments) {
+    const old = prior?.comments.find(x => x.id === comment.id);
+    const decision = old?.moderation ?? history.get(comment.id);
+    if (decision) comment.moderation = decision;
+    if (comment.own) continue;
+    // A missing baseline, masked body or shortened text cannot prove identity
+    // of content. Never reuse a decision in that case.
+    const changed = old ? old.text !== comment.text || old.created !== comment.created ||
+      old.authorUnknown !== comment.authorUnknown || !!old.own ||
+      old.hidden !== comment.hidden || old.truncated !== comment.truncated ||
+      (!!decision && (comment.hidden || comment.truncated || !comment.text)) : !!decision;
+    if (changed) {
+      delete comment.replyCheck;
+      if (decision?.action !== "Changed")
+        await recordDecision(c, me.id, page, post, comment, "Changed", "edited");
+    }
+  }
+}
+
 const inboxBase = z.object({
   pageId: idSchema,
   revision: z.number().int().positive(),
 });
 const inboxCommand = z.discriminatedUnion("action", [
+  inboxBase.extend({
+    action: z.literal("facebookModerate"),
+    postId, commentId: postId, synced: z.string().max(40),
+    version: z.number().int().nonnegative(),
+    decisionVersion: z.number().int().nonnegative(),
+    decision: z.enum(["Ignore", "Restore", "Allow"]),
+  }).strict(),
   inboxBase.extend({
     action: z.literal("facebookAuthorReview"),
     postId, commentId: postId, synced: z.string().max(40),
@@ -751,7 +822,7 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
     return { seen: true };
   }
   if (cmd.action !== "facebookAuthorReview" && !["Admin", "Reviewer"].includes(me.role))
-    throw new PageError("Only admins and reviewers can assign comments.", 403);
+    throw new PageError("Only admins and reviewers can assign or moderate comments.", 403);
   if (cmd.action === "facebookOwnComment" && me.role !== "Admin")
     throw new PageError("Only admins can change hidden comments.", 403);
   const { postId: post } = cmd;
@@ -795,7 +866,17 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
     return { review: result.rows[0] };
   }
   let action = "cleared a Facebook comment assignment";
-  if (cmd.action === "facebookOwnComment") {
+  if (cmd.action === "facebookModerate") {
+    const reason = reviewReason(target, thread.comments);
+    if (target.own || cmd.decisionVersion !== (target.moderation?.version ?? 0) ||
+        ignored(target) !== (cmd.decision === "Restore") ||
+        (cmd.decision === "Allow" && !reason))
+      throw new PageError("Decision changed. Refresh the inbox.", 409);
+    await recordDecision(c, me.id, cmd.pageId, post, target, cmd.decision,
+      reason ?? reasonFor(target, thread.comments) ?? target.moderation?.reason ?? "manual");
+    delete target.replyCheck;
+    action = "updated local comment moderation · " + cmd.decision;
+  } else if (cmd.action === "facebookOwnComment") {
     if (cmd.hide ? !!target.own : target.own !== "Manual")
       throw new PageError("Comment visibility changed. Refresh the inbox.", 409);
     await c.query(
@@ -806,7 +887,7 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
     else delete target.own;
     action = cmd.hide ? "hid an own comment in the team inbox" : "restored a hidden comment";
   } else {
-    if (target.own) throw new PageError("Comment is hidden.", 409);
+    if (target.own || ignored(target)) throw new PageError("Comment is hidden.", 409);
     const { assignee } = cmd;
     if (assignee !== null) {
       const { rows } = await c.query(
@@ -828,6 +909,7 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
     me.id,
     action,
   ]);
+  if (cmd.action === "facebookModerate") return { moderation: target.moderation };
   return cmd.action === "facebookOwnComment" ? { hidden: cmd.hide } : { assigned: true };
 }
 
@@ -860,7 +942,8 @@ export async function checkComment(
   );
   const thread: CommentThread | undefined = rows[0]?.thread;
   const original = thread?.comments.find((row) => row.id === comment);
-  if (!original?.text || original.own || original.text !== incoming)
+  if (!original?.text || original.own || blocked(original) || original.hidden ||
+      containsContact(original.text) || original.text !== incoming)
     throw new PageError(
       "Comment changed or unavailable. Refresh and check the original before replying.",
       409,
@@ -1112,7 +1195,7 @@ export async function facebookAction(
   const current = target
     ? snapshot?.comments.find((c) => c.id === target)
     : undefined;
-  if (target && (!current || current.own || snapshot?.synced !== input.synced))
+  if (target && (!current || current.own || ignored(current) || snapshot?.synced !== input.synced))
     throw new PageError(
       "Comments changed. Refresh the workspace and try again.",
       409,
@@ -1126,7 +1209,7 @@ export async function facebookAction(
     (!snapshot ||
       snapshot.synced !== input.synced ||
       new Set(batch).size !== batch.length ||
-      batch.some((key) => !snapshot.comments.some((entry) => entry.id === key && !entry.own)))
+      batch.some((key) => !snapshot.comments.some((entry) => entry.id === key && !entry.own && !ignored(entry))))
   )
     throw new PageError("Comments changed. Refresh before checking.", 409);
   let name: string;
@@ -1214,6 +1297,7 @@ export async function facebookAction(
         if (prior?.replyCheck && prior.text === comment.text)
           comment.replyCheck = prior.replyCheck;
       }
+      await refreshModeration(c, me, id, post, snapshot, comments);
       await refreshAuthorReviews(c, id, post, snapshot, comments);
       thread = { synced: new Date().toISOString(), comments };
     }
@@ -1455,7 +1539,7 @@ export async function sendFacebookReply(
       !postId.safeParse(target).success ||
       !fb.feed.some((p: FacebookPost) => p.id === postKey) ||
       !original?.text ||
-      original.own ||
+      original.own || blocked(original) || item.comment_blocked || containsContact(original.text) ||
       original.text !== item.incoming ||
       original.hidden ||
       original.truncated

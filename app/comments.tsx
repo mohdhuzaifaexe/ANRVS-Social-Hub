@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Inbox,
 } from "lucide-react";
+import { blocked, labels, privateReply } from "../lib/moderation.mjs";
 import { ReplyBatch } from "./reply-batch";
 import { FacebookInbox } from "./facebook-inbox";
 import { analyzeComment } from "../lib/assistant";
@@ -374,7 +375,9 @@ export function Comments({
           );
         else if (count) {
           message(
-            action === "facebookInboxSeen"
+            action === "facebookModerate"
+              ? "Team decision saved locally. Nothing changed on Facebook."
+              : action === "facebookInboxSeen"
               ? "Marked all loaded comments as read for you."
               : action === "facebookAuthorReview"
                 ? extra.checked ? "Author check saved for you." : "Author check undone."
@@ -409,6 +412,21 @@ export function Comments({
       }
       task.current = null;
     }
+  }
+  function moderate(r: InboxRow, decision: "Ignore" | "Restore" | "Allow") {
+    const note = decision === "Ignore"
+      ? "Ignore for the whole team? Saved replies stay in the Hub. Pending reviews and approvals will be withdrawn."
+      : decision === "Restore"
+        ? "Restore to the team inbox? Previous approvals will not be restored."
+        : "Mark this comment reviewed for the team? This does not approve any reply.";
+    if (!confirm(note + " Nothing changes on Facebook.")) return;
+    pickRows((keys) => keys.filter((key) => key !== r.key));
+    setPreview(undefined);
+    void run("facebookModerate", {
+      postId: r.post.id, commentId: r.comment.id, synced: r.synced,
+      version: r.comment.assignmentVersion ?? 0,
+      decisionVersion: r.comment.moderation?.version ?? 0, decision,
+    });
   }
   function draft(r: InboxRow) {
     if (
@@ -752,7 +770,7 @@ export function Comments({
             <Inbox size={17} /> Pending
           </small>
           <strong>{stats.pending}</strong>
-          <small>Of {scoped.length} matching comments</small>
+          <small>Of {scoped.filter((r) => !r.ignored).length} active comments</small>
         </div>
         <div className="panel">
           <small>
@@ -895,7 +913,7 @@ export function Comments({
         <div className="fb-feed-top">
           <small>
             {visible.length} results · Metrics above cover all statuses within
-            the author, search and dropdown filters.
+            the author, search and dropdown filters, excluding ignored comments.
           </small>
           <div className="ci-actions">
             <select
@@ -914,6 +932,12 @@ export function Comments({
         </div>
         <details>
           <summary>How are replies counted?</summary>
+          <p>
+            Needs review flags possible abuse, promotions, links and sensitive or changed
+            comments. You can still open the original. Admins and reviewers can ignore
+            or restore comments here for the whole team. These actions stay in the Hub.
+            Ignored comments are excluded from counts and reply checks.
+          </p>
           <p>
             Needs check covers pending comments with missing, incomplete or
             day-old checks. No reply found means a recent complete read found no
@@ -990,7 +1014,7 @@ export function Comments({
                     </label>
                   )}
                   <span className={"tag " + (r.pending ? "t0" : "t4")}>
-                    {r.pending
+                    {r.ignored ? "Ignored" : r.pending
                       ? "Pending"
                       : r.team
                         ? "Team replied"
@@ -1017,6 +1041,30 @@ export function Comments({
               <p dir="auto">
                 {comment.text || "No text available. Check the original."}
               </p>
+              {(r.reason || comment.moderation || manager) && (
+                <div className="ci-moderation">
+                  <div>
+                    {r.reason && <strong>Needs review · {labels[r.reason]}</strong>}
+                    {comment.moderation && (
+                      <small>
+                        Team decision · {comment.moderation.action} · {labels[comment.moderation.reason]} ·{" "}
+                        {desk.members.find((m) => m.id === comment.moderation?.actor)?.name ?? "Team member"} ·{" "}
+                        {stamp(comment.moderation.at)} · v{comment.moderation.version}
+                      </small>
+                    )}
+                    {blocked(comment) && <small>Replies paused. Saved drafts are kept.</small>}
+                    {!r.reason && !comment.moderation && manager && <small>Team inbox only · Facebook stays unchanged</small>}
+                  </div>
+                  {manager && (
+                    <div className="ci-actions">
+                      {r.reason && <button disabled={locked} onClick={() => moderate(r, "Allow")}>Mark reviewed</button>}
+                      <button disabled={locked} onClick={() => moderate(r, r.ignored ? "Restore" : "Ignore")}>
+                        {r.ignored ? "Restore" : "Ignore"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               {authorMatches(r, "Recheck author") && (
                 <small className="fb-warning">
                   The comment or author information changed. Check the original again.
@@ -1096,7 +1144,7 @@ export function Comments({
                 </a>
               </div>
               <div className="fb-feed-top">
-                {manager ? (
+                {manager && !r.ignored ? (
                   <label className="ci-assign">
                     Assign to
                     <select
@@ -1155,7 +1203,7 @@ export function Comments({
                       ? "Undo author check" : "Checked · not mine"}
                   </button>
                   )}
-                  {canSync && (
+                  {canSync && !r.ignored && (
                     <button
                       disabled={locked}
                       onClick={() => {
@@ -1191,7 +1239,7 @@ export function Comments({
                       Open reply · {item.state}
                     </button>
                   ) : (
-                    comment.text &&
+                    !blocked(comment) && comment.text && !privateReply(comment.text) &&
                     !comment.hidden &&
                     desk.me.role !== "Viewer" && (
                       <button disabled={locked} onClick={() => draft(r)}>

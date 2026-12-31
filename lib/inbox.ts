@@ -1,3 +1,5 @@
+import { ignored, blocked, reviewReason, spam, privateReply } from "./moderation.mjs";
+export { spam, privateReply } from "./moderation.mjs";
 import type { Item, CommentThread, Desk, FacebookPost } from "./desk";
 import type { PostLabel, attribution } from "./analytics";
 import type { analyzeComment } from "./assistant";
@@ -93,6 +95,7 @@ export function inboxRows(
         if (distinct.has(key)) return [];
         distinct.add(key);
         const item = linked.get(key);
+        const reason = reviewReason(comment, thread.comments);
         const analysis = analyze(comment.text, post.text);
         const negative = analysis.tone === "Negative";
         const complaint =
@@ -108,6 +111,8 @@ export function inboxRows(
           {
             key,
             review: data.reviews?.[post.id + ":" + comment.id],
+            reason,
+            ignored: ignored(comment),
             profileVersion: data.version,
             comment,
             post,
@@ -124,9 +129,9 @@ export function inboxRows(
             synced: thread.synced,
             team,
             pageOnly,
-            pending: !team && !pageOnly,
+            pending: !ignored(comment) && !team && !pageOnly,
             priority:
-              !team &&
+              !ignored(comment) && !reason && !team &&
               !pageOnly &&
               (complaint || analysis.question) &&
               !comment.hidden &&
@@ -134,7 +139,7 @@ export function inboxRows(
               !spam(comment.text),
             repeat: false,
             elapsed: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null,
-            unread: (comment.arrival ?? 0) > data.seen,
+            unread: !ignored(comment) && (comment.arrival ?? 0) > data.seen,
             owner:
               comment.assignee && active.has(comment.assignee)
                 ? comment.assignee
@@ -152,7 +157,7 @@ export function inboxRows(
   const first = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     const c = row.comment;
-    if (c.truncated || c.hidden || row.analysis.sensitive) continue;
+    if (ignored(c) || c.truncated || c.hidden || row.analysis.sensitive) continue;
     const text = c.text
       .normalize("NFC")
       .toLowerCase()
@@ -192,6 +197,7 @@ export function authorMatches(
 }
 
 export function responseStats(rows: InboxRow[]) {
+  rows = rows.filter((r) => !r.ignored);
   const times = rows
     .flatMap((r) => (r.elapsed == null ? [] : [r.elapsed]))
     .sort((a, b) => a - b);
@@ -225,6 +231,8 @@ export function duration(ms: number | null) {
 
 export const filters = [
   "All",
+  "Needs review",
+  "Ignored",
   "New",
   "Pending",
   "Priority",
@@ -243,6 +251,9 @@ export const filters = [
   "Flagged",
 ] as const;
 export function matches(r: InboxRow, filter: string, now = Date.now()) {
+  if (filter === "Ignored") return r.ignored;
+  if (r.ignored) return false;
+  if (filter === "Needs review") return !!r.reason;
   switch (filter) {
     case "New":
       return r.unread;
@@ -280,11 +291,6 @@ export function matches(r: InboxRow, filter: string, now = Date.now()) {
       return true;
   }
 }
-export const spam = (text: string) =>
-  /(?:https?:\/\/\S+\s*){2}|(?:t\.me|wa\.me)\/|free money|guaranteed income|earn daily|पैसे कमाए|रोज़? कमाएं|double your money/iu.test(
-    text,
-  );
-
 const DAY = 86400000;
 export function checkState(r: InboxRow, now: number) {
   if (r.team) return "team";
@@ -306,7 +312,7 @@ export function replyBatches(rows: InboxRow[], scope: CheckScope, now: number) {
   >();
   for (const r of rows) {
     if (
-      r.team ||
+      r.ignored || r.team ||
       (scope === "needed" && !needsCheck(r, now)) ||
       (scope === "pending" && !r.pending)
     )
@@ -344,7 +350,7 @@ export const batchBodyLimit = 1200;
 // Batch preparation never creates follow-ups. The single-thread flow remains
 // available for uncertain, sensitive or previously answered comments.
 export function batchEligible(comment: InboxRow["comment"], now: number) {
-  if (comment.own) return false;
+  if (comment.own || blocked(comment) || privateReply(comment.text)) return false;
   const check = comment.replyCheck;
   if (!check || check.found !== false || check.complete !== true) return false;
   const age = now - Date.parse(check.checked);
@@ -380,16 +386,10 @@ export function batchSelection(
   return [...keys];
 }
 
-export function privateReply(text: string) {
-  return /(?:[0-9०-९][\s.()-]*){10}|[\w.+-]{1,128}@[\w.-]+\.\w+|\bpnr\b|पीएनआर/iu.test(
-    text,
-  );
-}
-
 export function batchSuggestion(row: InboxRow) {
   const { analysis, comment } = row;
   const text = comment.text.trim();
-  if (analysis.sensitive || comment.hidden || comment.truncated || spam(text))
+  if (blocked(comment) || analysis.sensitive || comment.hidden || comment.truncated || spam(text))
     return "";
   // Only use phrases from a fixed vocabulary. Never quote a name, promise
   // service or copy an unverified claim from a comment into a suggestion.

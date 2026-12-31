@@ -250,7 +250,7 @@ export function Notifications({
   const dialog = useRef<HTMLDialogElement>(null);
   const { me, items } = desk;
   const alertFor = (i: Item) => (i.assignee === me.id ? reminder(i, now) : "");
-  const tasks = items.filter(
+  const tasks = items.filter((i) => !i.comment_blocked).filter(
     (i) =>
       alertFor(i) ||
       (i.author === me.id

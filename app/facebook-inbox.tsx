@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, RefreshCw, PenLine } from "lucide-react";
+import { ignored, blocked, labels, privateReply, reviewReason } from "../lib/moderation.mjs";
 import { attribution } from "../lib/analytics";
 import { replyStations, spam as isSpam } from "../lib/inbox";
 import { analyzeComment } from "../lib/assistant";
@@ -38,6 +39,8 @@ function stamp(iso: string) {
 }
 const filters = [
   "All",
+  "Needs review",
+  "Ignored",
   "Pending",
   "Replied",
   "Page replies",
@@ -112,6 +115,8 @@ export function FacebookInbox({
         const data = await response.json();
         if (!signal.aborted) {
           setThread(data.thread);
+          if (origin && data.thread?.comments.some((c: CommentThread["comments"][number]) =>
+            origin === [fb.page_id, post.id, c.id].join(":") && ignored(c))) choose("Ignored");
           setLoadError(false);
         }
       } catch {
@@ -154,7 +159,7 @@ export function FacebookInbox({
     setFailed(undefined);
     setPreview(undefined);
     setSyncError("");
-    const ids = thread.comments.map((c) => c.id);
+    const ids = thread.comments.filter((c) => !ignored(c)).map((c) => c.id);
     let checked = 0,
       done = 0;
     try {
@@ -245,26 +250,30 @@ export function FacebookInbox({
       key,
       item,
       analysis,
+      reason: reviewReason(comment, thread?.comments),
       spam,
       question,
       pageReply: comment.replyCheck?.found === true,
       replied: item?.state === "Shared",
     };
   });
-  const pending = rows.filter((r) => !r.replied && !r.pageReply).length;
-  const recorded = rows.filter((r) => r.replied).length;
-  const pageOnly = rows.length - pending - recorded;
+  const activeRows = rows.filter((r) => !ignored(r.comment));
+  const pending = activeRows.filter((r) => !r.replied && !r.pageReply).length;
+  const recorded = activeRows.filter((r) => r.replied).length;
+  const pageOnly = activeRows.length - pending - recorded;
   const needle = query.trim().normalize().toLowerCase();
   const visible = rows.filter(
     (r) =>
       r.comment.text.normalize().toLowerCase().includes(needle) &&
-      (filter === "All" ||
+      (filter === "Ignored" ? ignored(r.comment) : !ignored(r.comment) && (
+        filter === "All" ||
+        (filter === "Needs review" && !!r.reason) ||
         (filter === "Pending" && !r.replied && !r.pageReply) ||
         (filter === "Page replies" && r.pageReply) ||
         (filter === "Check source" && r.analysis.evidence) ||
         (filter === "Replied" && r.replied) ||
         (filter === "Questions" && r.question) ||
-        (filter === "Flagged" && (r.spam || r.comment.hidden))),
+        (filter === "Flagged" && (r.spam || r.comment.hidden)))),
   );
   return (
     <section
@@ -330,7 +339,7 @@ export function FacebookInbox({
             </button>
           )}
         </div>
-        {canSync && thread && thread.comments.length > 0 && (
+        {canSync && thread && activeRows.length > 0 && (
           <div className="fb-feed-top">
             {batch ? (
               <button onClick={() => active.current?.abort()}>
@@ -344,12 +353,12 @@ export function FacebookInbox({
                 onClick={checkAll}
               >
                 <RefreshCw size={16} /> Check all Page replies (
-                {thread.comments.length})
+                {activeRows.length})
               </button>
             )}
             <small role="status">
               {progress ||
-                "Checks all saved comments on this post. Nothing is sent."}
+                "Checks active comments on this post. Nothing is sent."}
             </small>
           </div>
         )}
@@ -423,13 +432,13 @@ export function FacebookInbox({
             </div>
           )}
           {visible.map(
-            ({ key, comment, item, analysis, spam, replied, pageReply }) => (
+            ({ key, comment, item, analysis, spam, replied, pageReply, reason }) => (
               <article key={key} id={"fb-comment-"+key} tabIndex={-1} className="fb-comment">
                 <div className="fb-post-top">
                   <span
                     className={"tag " + (replied || pageReply ? "t4" : "t0")}
                   >
-                    {replied
+                    {ignored(comment) ? "Ignored" : replied
                       ? "Replied"
                       : pageReply
                         ? "Page replied"
@@ -455,6 +464,12 @@ export function FacebookInbox({
                   {comment.text ||
                     "No text available. Check the original on Facebook."}
                 </p>
+                {(reason || ignored(comment)) && (
+                  <small className="fb-warning">
+                    {reason ? "Needs review · " + labels[reason] : "Ignored by the team"}
+                    {blocked(comment) && " · Replies paused."} Manage in Comments.
+                  </small>
+                )}
                 {comment.hidden && (
                   <small className="fb-warning">
                     Possible personal details hidden before saving. Avoid
@@ -488,7 +503,7 @@ export function FacebookInbox({
                     the original.
                   </small>
                 )}
-                {(canSync || comment.replyCheck) && (
+                {!ignored(comment) && (canSync || comment.replyCheck) && (
                   <div className="fb-feed-top">
                     <small role="status">
                       {comment.replyCheck ? (
@@ -539,7 +554,7 @@ export function FacebookInbox({
                     )}
                   </div>
                 )}
-                {canSync && pageReply && (
+                {!ignored(comment) && canSync && pageReply && (
                   <div className="fb-reply-preview">
                     <button
                       disabled={
@@ -608,7 +623,7 @@ export function FacebookInbox({
                       Open reply
                     </button>
                   ) : (
-                    comment.text &&
+                    !blocked(comment) && !comment.hidden && comment.text && !privateReply(comment.text) &&
                     desk.me.role !== "Viewer" && (
                       <button
                         disabled={busy || locked}
@@ -644,7 +659,7 @@ export function FacebookInbox({
                   )}
                 </div>
                 {!item &&
-                  !pageReply &&
+                  !pageReply && !blocked(comment) && !comment.hidden &&
                   comment.text &&
                   !spam &&
                   !comment.truncated && (

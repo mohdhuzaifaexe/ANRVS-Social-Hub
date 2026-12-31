@@ -365,3 +365,15 @@
   line-height: 1.7;
   margin: 6px 0;
 }
+
+.ci-moderation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  padding: .55rem 0;
+  border-block: 1px solid #dce4ea;
+}
+.ci-moderation small { display: block; }
+.ci-moderation strong { color: #86470c; font-size: .9rem; }
