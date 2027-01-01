@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { assistRequest, config, guidance, screen, suggest } from "../lib/reply-assist.ts";
+import { assistRequest, config, geminiSetupIssues, guidance, screen, suggest } from "../lib/reply-assist.ts";
 import { analyzeComment } from "../lib/assistant.ts";
 import { replyOptions, replyStyles } from "../lib/reply-guide.ts";
 
@@ -253,4 +253,50 @@ test("timeouts, incomplete responses, extra actions and oversized outputs fall b
     );
     assert.equal(attempts, 1);
   }
+});
+
+const production = {
+  VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "demo.vercel.app",
+  ANRVS_HOSTED: "1", ANRVS_REPLY_PROVIDER: "gemini", ANRVS_GEMINI_DAILY_LIMIT: "10",
+  ANRVS_GEMINI_FREE_ONLY: "1", GEMINI_API_KEY: "test." + "placeholder_".repeat(5),
+};
+test("dotted keys stay intact in the Google header and out of suggestions and URLs", async () => {
+  const settings = config({ ...production, GEMINI_API_KEY: " " + production.GEMINI_API_KEY + "\n" });
+  assert.equal(settings?.mode, "gemini");
+  assert.deepEqual(geminiSetupIssues(production), []);
+  const input = await plan();
+  let packet;
+  const answer = await suggest(input, settings, async (url, init) => {
+    packet = { url, ...init };
+    return Response.json({ candidates: [{ finishReason: "STOP", content: {
+      role: "model", parts: [{ text: JSON.stringify(guidance(input).example) }],
+    }}] });
+  });
+  assert.equal(packet.headers["x-goog-api-key"], production.GEMINI_API_KEY);
+  assert.doesNotMatch(JSON.stringify([packet.url, packet.body, answer]), /placeholder_/);
+});
+
+test("setup hints identify every failed check without exposing values", () => {
+  for (const name of ["GEMINI_API_KEY", "ANRVS_REPLY_PROVIDER", "ANRVS_GEMINI_DAILY_LIMIT", "ANRVS_GEMINI_FREE_ONLY"]) {
+    const broken = { ...production, [name]: "not a real value" };
+    assert.equal(config(broken), null);
+    const messages = geminiSetupIssues(broken);
+    assert.equal(messages.length, 1);
+    assert.ok(messages[0].includes(name));
+    assert.doesNotMatch(messages[0], /not a real value|placeholder_/);
+  }
+  for (const key of ["", "short", "x".repeat(1025), '"'+production.GEMINI_API_KEY+'"',
+    production.GEMINI_API_KEY + "\r\nHeader: value", "GEMINI_API_KEY=" + production.GEMINI_API_KEY])
+    assert.equal(config({ ...production, GEMINI_API_KEY: key }), null);
+  assert.equal(config({ ...production, VERCEL_ENV: "preview" }), null);
+});
+
+test("access errors do not echo Google response details or retry", async () => {
+  const input = await plan();
+  let calls = 0;
+  await assert.rejects(suggest(input, config(production), async () => {
+    calls++;
+    return new Response("private detail", { status: 403 });
+  }), e => e.status === 502 && /denied access/.test(e.message) && !e.message.includes("private detail"));
+  assert.equal(calls, 1);
 });

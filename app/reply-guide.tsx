@@ -323,6 +323,7 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
           apply={apply}
           style={replyStyles[style]}
           mode={desk.replyAssistance ?? "off"}
+          issues={desk.me.role === "Admin" ? desk.replySetupIssues : undefined}
           busy={!!(busy || waiting)}
           blocked={!!(conflict || plan.mismatch || result.sensitive || result.multiple || (key && !linked))}
         />

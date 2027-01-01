@@ -229,6 +229,7 @@ export type Desk = {
   proofReady?: boolean;
   hosted?: boolean;
   preview?: boolean;
+  replySetupIssues?: string[];
   replyAssistance?: "off" | "sample" | "ollama" | "gemini";
   unreadComments: number;
   schedules: {id:number; item:number; status:string; note:string; actor:string; due:string}[];

@@ -7,7 +7,7 @@ No local schema change or new package is required for these batches.
 ## 1. Check the patch on Windows
 
 Stop the previous preview with Ctrl+C. After applying the patch, run the following
-in the repository. Use Node.js 24. Run npm ci first only on a fresh checkout.
+in the repository. Use Node.js 24.2 or newer. Run npm ci first only on a fresh checkout.
 
 ~~~powershell
 git diff --cached --check
@@ -54,7 +54,10 @@ git push origin main. No script here pushes or deploys.
    channel_binding=require parameter if present. No extra query parameters are needed.
 2. Open a private PowerShell terminal with transcription and screen sharing off.
    Run the command below from the patched project. Paste the URL only at the hidden
-   prompt. If the script is blocked, inspect the file and follow your local policy.
+   prompt. If paste fails, run the same script with -FromClipboard. Wait for the prompt,
+   copy the direct connection string from Neon again, then return to PowerShell and
+   press Enter without pasting. The script reads the clipboard once and only parses
+   the text as a connection string. Clear your clipboard afterwards.
 3. Save the new admin password in a password manager immediately. Clear the clipboard.
    On a repeat run the schema is checked and the password stays unchanged. The helper
    refuses a database with unrelated public tables. No bootstrap happens at build time.

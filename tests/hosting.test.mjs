@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { allowedRequest, hosted, neonOptions, productionHost } from "../lib/hosting.mjs";
 import { config, guidance, reserveGemini, suggest } from "../lib/reply-assist.ts";
-import { bootstrap } from "../scripts/setup-cloud.mjs";
+import { bootstrap, directInput, terminalError } from "../scripts/setup-cloud.mjs";
 
 const host = "anrvs-test.vercel.app";
 const env = {
@@ -202,4 +202,37 @@ test("one shared daily reservation precedes every remote call", async () => {
     reserveGemini({ query: async () => ({ rowCount: 0 }) }, 2, "2027-01-01"),
     (e) => e.status === 429,
   );
+});
+
+test("setup handles one direct URL, quoted psql and env copies without running commands", () => {
+  const raw = "postgresql://user:" + encodeURIComponent("fake:@/") +
+    "@ep-test-123.region.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+  const expected = neonOptions(raw, false);
+  assert.ok(expected);
+  for (const text of [raw, "  " + raw + "\r\n", "'" + raw + "'", "psql '" + raw + "'",
+    'DATABASE_URL="' + raw + '"', "DATABASE_URL_UNPOOLED=" + raw])
+    assert.deepEqual(directInput(text), {options: expected});
+  for (const [text, pattern] of [
+    ["\u0016", /too short/],
+    [raw.replace("123.", "123-pooler."), /Pooled/],
+    [raw.split("?")[0], /TLS/],
+    [raw.replace("require", "disable"), /TLS/],
+    [raw.replace(/user:.*@/, "user:***@"), /masked/],
+    [raw + "&host=localhost", /options/],
+    [raw + "&sslmode=disable", /duplicate/],
+    [raw.replace(".tech", ".tech.invalid"), /host/],
+    ["psql '" + raw + "' -c test", /plain/],
+    ["DATABASE_URL=" + raw + "\nOTHER=value", /one connection/],
+  ]) {
+    const result = directInput(text);
+    assert.equal(result.options, undefined);
+    assert.match(result.error, pattern);
+    assert.doesNotMatch(result.error, /fake|ep-test|user:|neondb/);
+  }
+});
+
+test("setup checks the terminal before asking for any credentials", () => {
+  assert.equal(terminalError({},true),"");
+  assert.match(terminalError({},false),/redirected/);
+  for(const env of [{CI:"1"},{VERCEL:"1"}]) assert.match(terminalError(env,true), /CI or VERCEL/);
 });

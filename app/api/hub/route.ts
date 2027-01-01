@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { allowedRequest, hosted, neonOptions } from "../../../lib/hosting.mjs";
 import { tracker, trackerReady, TrackerError } from "../../../lib/tracker";
-import { AssistError, assistRequest, config, reserve, reserveGemini, suggest, type Plan } from "../../../lib/reply-assist";
+import { AssistError, assistRequest, config, geminiSetupIssues, reserve, reserveGemini, suggest, type Plan } from "../../../lib/reply-assist";
 import { prepare } from "../../../lib/reply-context";
 import { XError, xAccount } from "../../../lib/x-account";
 import { instagram } from "../../../lib/instagram-store";
@@ -601,6 +601,7 @@ export async function GET(req: NextRequest) {
       templates: ready && me.role !== "Viewer"
         ? (await c.query("SELECT id,topic,body,revision FROM reply_templates ORDER BY topic,id")).rows : [],
       replyAssistance: me.role !== "Viewer" ? config()?.mode ?? "off" : "off",
+      replySetupIssues: cloud && me.role === "Admin" ? geminiSetupIssues() : undefined,
       hosted: cloud,
       preview: process.env.ANRVS_PREVIEW === "1",
       facebook: cloud ? { ...await facebookStatus(c), ready: false, scheduler: false } : await facebookStatus(c),

@@ -7,12 +7,13 @@ type Props = {
   draft: Pick<Draft, "station" | "platform" | "incoming" | "facebook_comment" | "body">;
   style: AssistInput["style"];
   mode: "off" | AssistInput["mode"];
+  issues?: string[];
   busy: boolean;
   blocked: boolean;
   apply: (body: string) => void;
 };
 
-export function ReplyAssist({ draft, style, mode, busy, blocked, apply }: Props) {
+export function ReplyAssist({ draft, style, mode, issues, busy, blocked, apply }: Props) {
   const [reply, setReply] = useState<Assistance>();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -85,6 +86,15 @@ export function ReplyAssist({ draft, style, mode, busy, blocked, apply }: Props)
                 ? "Google receives the topic, style, question type and evidence category. Your comment, station and documents stay in the workspace. Each attempt counts against the daily team limit."
                 : "Only the station and topic codes, question type, evidence category and style go to the local model. Each request counts toward the monthly limit, even if it fails."}
       </small>
+      {off && issues && issues.length > 0 && (
+        <div role="status">
+          <strong>Vercel Production settings</strong>
+          <ul>
+            {issues.map((issue) => <li key={issue}>{issue}</li>)}
+          </ul>
+          <small>Save the changes, redeploy Production and refresh this page.</small>
+        </div>
+      )}
       {!off && !review && (
         <button className="text" type="button" disabled={pending || busy} onClick={ask}>
           {pending

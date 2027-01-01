@@ -219,20 +219,32 @@ export type Config =
   | { mode: "sample" }
   | { mode: "gemini"; key: string; limit: number }
   | { mode: "ollama"; model: string; perRequest: number; monthly: number; maxCalls: number };
+// Return fixed labels only. Never include env values, key fragments or lengths in diagnostics.
+export function geminiSetupIssues(env: NodeJS.ProcessEnv = process.env): string[] {
+  const issues: string[] = [];
+  if (!productionHost(env)) issues.push("Check the production workspace domain.");
+  if (env.ANRVS_REPLY_PROVIDER !== "gemini")
+    issues.push("Set ANRVS_REPLY_PROVIDER to gemini.");
+  if (env.ANRVS_GEMINI_FREE_ONLY !== "1")
+    issues.push("After confirming billing is off, set ANRVS_GEMINI_FREE_ONLY to 1.");
+  if (!/^(?:[1-9]\d?|100)$/.test(env.ANRVS_GEMINI_DAILY_LIMIT ?? ""))
+    issues.push("Set ANRVS_GEMINI_DAILY_LIMIT to a whole number from 1 to 100.");
+  const key = env.GEMINI_API_KEY?.trim();
+  // Auth keys can contain periods. Treat the token as opaque and send it only in a header.
+  if (!key) issues.push("Add GEMINI_API_KEY as a server secret.");
+  else if (!/^[A-Za-z0-9._~+\/-]{24,1024}={0,2}$/.test(key))
+    issues.push("Check GEMINI_API_KEY. Paste the full key without quotes or a variable name.");
+  return issues;
+}
+
 export function config(env: NodeJS.ProcessEnv = process.env): Config | null {
   if (hosted(env)) {
-    const key = env.GEMINI_API_KEY ?? "";
-    const limit = env.ANRVS_GEMINI_DAILY_LIMIT ?? "";
-    // Operator acknowledgement only. A model response cannot prove a billing tier.
-    if (
-      !productionHost(env) ||
-      env.ANRVS_REPLY_PROVIDER !== "gemini" ||
-      env.ANRVS_GEMINI_FREE_ONLY !== "1" ||
-      !/^[A-Za-z0-9_-]{24,200}$/.test(key) ||
-      !/^(?:[1-9]\d?|100)$/.test(limit)
-    )
-      return null;
-    return { mode: "gemini", key, limit: Number(limit) };
+    if (geminiSetupIssues(env).length) return null;
+    return {
+      mode: "gemini",
+      key: env.GEMINI_API_KEY!.trim(),
+      limit: Number(env.ANRVS_GEMINI_DAILY_LIMIT),
+    };
   }
   if (env.ANRVS_PREVIEW === "1") return { mode: "sample" };
   if (env.ANRVS_REPLY_PROVIDER !== "ollama" || env.OLLAMA_NO_CLOUD !== "1") return null;
@@ -343,6 +355,10 @@ export async function suggest(
     });
     if (!response.ok || !response.body) {
       await response.body?.cancel();
+      if (remote && [401, 403].includes(response.status))
+        throw new AssistError("Gemini denied access. Ask an admin to check the API key and project permissions.", 502);
+      if (remote && response.status === 404)
+        throw new AssistError("Gemini model unavailable for this project. Use a Hindi template.", 502);
       if (remote && response.status === 429)
         throw new AssistError("Gemini quota reached. Use a Hindi template.", 429);
       throw Error();
