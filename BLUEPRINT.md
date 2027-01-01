@@ -2,7 +2,44 @@
 
 **Decision** — One full-stack Next.js application for the Samiti. Keep the dashboard in English. Offer Hindi and Hinglish content, with English variants on request. Start each morning by deciding which railway issue deserves a follow-up, which comment needs an answer and what evidence the team can share.
 
-## Current local application through ANRVS-039
+## Local release and optional team access
+
+The local release includes campaign links, reviewer assignments, reusable Hindi replies,
+source revision reviews, correction drafts and server-side media pages. Real Railway
+Tracker mapping (044) still needs an anonymised export from the separate Tracker.
+
+### 050 / Hosting decision pending
+
+Keep the Windows instance on loopback. Before provisioning, record the owner, number
+of members, monthly spending cap, permitted data location, retention period, acceptable
+downtime and maximum data loss. Assign a backup custodian and test a separate restore
+with the matching keys stored separately. Plan HTTPS, private PostgreSQL, authenticated
+media access and server-only secrets. Keep local setup, recovery files and backup
+commands off the web interface. No provider or budget has been selected.
+
+### 051 / Rehearsal on an isolated copy
+
+Use an empty disposable database, synthetic accounts and media, a separate port and
+a production build. Disable real platform access and workers. Run the integration
+suite with the test credentials from this copy only. Verify all four roles, expiry,
+invite revocation, recovery, throttling, approval history and denied media downloads
+after suspension. Check that reactivation requires a fresh login. Verify an offline
+restore before considering a pilot. Repeat these checks in any future hosted environment.
+
+### 052 / Pilot and rollback plan, pending approval
+
+Keep Windows as the only live writer. Start a pilot only after separate approval, with
+sample data and access limited to reading and review. Keep publishing disabled. Record
+who may switch the writer, who owns the scheduler and which instance is active.
+Pause all workers before switching. Reconcile scheduled and Unconfirmed deliveries
+against receipts manually. Never replay a pending job automatically during recovery.
+
+If access checks fail or data diverges, stop writes and workers, retain private logs,
+and compare the last verified build with its matching backup on a separate copy.
+Account for newer edits before restoring anything. Verify roles, media, counts and
+delivery state, then resume one writer only. Publishing needs a separate decision.
+
+## Historical baseline through ANRVS-039
 
 The original pilot supported manual sharing. The local application at `223322d` also supports Facebook Page reads, approved replies and posts, and explicitly confirmed schedules. A calendar plan alone cannot publish. Regular startup can run the scheduler for previously confirmed posts. Use `.\START.cmd --preview` for local review. It keeps Facebook requests and the local scheduler off, but database edits still persist and other workers are unaffected.
 

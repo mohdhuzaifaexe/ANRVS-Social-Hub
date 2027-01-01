@@ -665,3 +665,17 @@ stays unlinked until a team member explicitly identifies a revision.
   library. The initial workspace retains recent images, saved attachments and any requested
   draft images. Totals and station protection use the complete library. Reports and CSV
   still use all selected data. Items, record history and referenced images are not paged.
+
+## ANRVS-046 local preview on narrow screens
+
+Stop the previous app with Ctrl+C, then run `.\START.cmd --preview`. The idle Next.js
+indicator stays hidden in preview so the **Use idea** button remains accessible.
+Normal development keeps its default indicator. Local edits still save.
+
+At 393 px width, open Overview and use **Use idea**. Check the Hindi text, then close
+the draft without saving. In Media library, a single match shows **1–1 of 1** with
+both paging buttons disabled. Under Analytics, export the weekly CSV. A route across
+several stations counts once. Pending counts cover saved inbox comments only.
+
+See [the team access plan](BLUEPRINT.md#local-release-and-optional-team-access) for
+050–052. The local tests do not enable hosting, live reads or automated delivery.

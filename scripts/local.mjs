@@ -39,6 +39,8 @@ const files = [
   "package.json",
   "package-lock.json",
   "tsconfig.json",
+  "next.config.mjs",
+  "tests/preview.test.mjs",
   "app/api/hub/route.ts",
   "app/layout.tsx",
   "app/page.tsx",

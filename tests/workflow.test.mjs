@@ -1015,6 +1015,24 @@ test(
             headers: { cookie },
           });
         assert.equal((await get("")).status, 401);
+        await t.test("suspending a viewer revokes existing gallery and image links", async () => {
+          const cookie = await member("Viewer");
+          const memberId = (await call(cookie)).me.id;
+          const paths = ["mediaPage=1", "image=" + first, "image=" + first + "&size=thumb",
+            "image=" + first + "&download=1"];
+          async function checkAccess(status) {
+            for (const query of paths) {
+              const response = await fetch(base + "/api/hub?" + query, { headers: { cookie } });
+              await response.arrayBuffer();
+              assert.equal(response.status, status, query);
+            }
+          }
+          await checkAccess(200);
+          await call(admin, { action: "memberAccess", memberId, operation: "suspend", version: 1 });
+          await checkAccess(401);
+          await call(admin, { action: "memberAccess", memberId, operation: "reactivate", version: 2 });
+          await checkAccess(401);
+        });
         const download = await get(viewer, "&download=1");
         assert.equal(download.status, 200);
         assert.match(download.headers.get("content-disposition"), /attachment/);
