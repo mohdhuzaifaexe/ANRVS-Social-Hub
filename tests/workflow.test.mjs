@@ -422,6 +422,17 @@ test(
           assert.equal(result.images,initial.images+1);
           assert.equal(Number(result.bytes),Number(initial.bytes)+24);
         }
+        const topic="proof-"+random();
+        try {
+          await db.query("INSERT INTO station_log(topic,revision,station,author,actor,kind,title,status,notes,evidence,reference,source) VALUES($1,1,'Tanda',$2,$2,'Issue','Test','Reported','','None','','')",[topic,owner]);
+          await db.query("INSERT INTO station_proof(topic,revision,issuer,page_ref,excerpt,claim_type,original_post,correction_url,resolution_proof) VALUES($1,1,'','','','Other','','',$2)",[topic,"https://example.org/?image="+ids[0]]);
+          const protectedResult=await (await retention(admin)).json();
+          assert.equal(protectedResult.images,initial.images);
+          assert.equal(Number(protectedResult.bytes),Number(initial.bytes));
+        } finally {
+          await db.query("DELETE FROM station_proof WHERE topic=$1",[topic]);
+          await db.query("DELETE FROM station_log WHERE topic=$1",[topic]);
+        }
       });
       await t.test("local moderation persists across users, rolls back stale batches and retires approvals", async (t) => {
         const { default: pg } = await import("pg");
@@ -477,6 +488,21 @@ test(
         assert.equal(item.body,draft.body);
         assert.equal(item.comment_blocked,false);
         assert.equal(item.revision,5);
+        await call(creator,{action:"submit",id,revision:5});
+        await call(reviewer,{action:"approve",id,revision:6});
+        const hide={...inbox,action:"facebookOwnComment",commentId:"25",version:2,hide:true};
+        await call(admin,hide);
+        const paused=(await call(creator)).items.find(i=>i.id===id);
+        assert.equal(paused.comment_blocked,true);
+        assert.equal(paused.state,"Draft");
+        assert.equal(paused.body,draft.body);
+        assert.equal(paused.revision,8);
+        await call(creator,{action:"submit",id,revision:8},409);
+        await call(admin,{...hide,hide:false,version:3});
+        const restored=(await call(creator)).items.find(i=>i.id===id);
+        assert.equal(restored.revision,9);
+        assert.equal(restored.state,"Draft");
+        assert.equal(restored.comment_blocked,false);
         assert.equal((await db.query("SELECT * FROM facebook_moderation WHERE page_id=$1",[pageId])).rowCount,3);
         await db.query(`UPDATE facebook_connection SET page_id=NULL,name=NULL,status='Disconnected',
           secret=NULL,feed='[]',comment_threads='{}',inbox_seq=0,revision=revision+1 WHERE page_id=$1`,[pageId]);

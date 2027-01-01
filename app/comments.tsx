@@ -72,8 +72,9 @@ export function Comments({
   const local =
     window.location.hostname === "127.0.0.1" &&
     window.location.protocol === "http:";
-  const canSync = local && desk.me.role === "Admin";
-  const manager = canSync || (local && desk.me.role === "Reviewer");
+  const localAdmin = local && desk.me.role === "Admin";
+  const canSync = localAdmin && !desk.preview;
+  const manager = localAdmin || (local && desk.me.role === "Reviewer");
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loadError, fail] = useState(false);
   const [error, setError] = useState("");
@@ -563,7 +564,7 @@ export function Comments({
         </div>
         <small>
           Up to 50 recent top-level comments per feed post.{" "}
-          {canSync
+          {desk.preview ? "Local preview uses saved comments. Facebook sync and profile linking are off." : canSync
             ? "Sync runs one post at a time. Stay on this page until it finishes."
             : "A local admin can sync comments."}{" "}
           New means newly imported since you marked this inbox as read.
@@ -651,7 +652,7 @@ export function Comments({
                   </div>
                 </form>
               ))}
-            {canSync &&
+            {localAdmin &&
               snapshot.manual.map(({ created, ...entry }) => {
                 const key = [fb.page_id, entry.postId, entry.commentId].join(
                   ":",
@@ -1203,13 +1204,13 @@ export function Comments({
                       ? "Undo author check" : "Checked · not mine"}
                   </button>
                   )}
-                  {canSync && !r.ignored && (
+                  {localAdmin && !r.ignored && (
                     <button
                       disabled={locked}
                       onClick={() => {
                         if (
                           !confirm(
-                            "Hide this as your own comment for the whole team? It stays on Facebook. Existing drafts are kept.",
+                            "Hide this as your own comment for the whole team? It stays on Facebook. Unsent replies are paused and must be reviewed again after restoring.",
                           )
                         )
                           return;

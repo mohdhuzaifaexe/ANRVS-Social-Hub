@@ -1464,7 +1464,7 @@ export default function Home() {
                       {item.schedule_note && (
                         <small>{item.schedule_note}</small>
                       )}
-                      {item.schedule_status === "Scheduled" && (
+                      {item.schedule_status === "Scheduled" && !desk.preview && (
                         <small>
                           Keep START.cmd running and the PC online. Refresh to
                           check delivery. Cancel scheduling before editing the
@@ -1475,7 +1475,7 @@ export default function Home() {
                   )}
                   {item.note && <p>Reviewer feedback — {item.note}</p>}
                   {item.comment_blocked && (
-                    <p className="fb-warning">Reply paused by team moderation. Check Comments before continuing.</p>
+                    <p className="fb-warning">Reply paused. Check moderation and hidden comments in Comments before continuing.</p>
                   )}
                   {edit && !item.comment_blocked && (
                     <div className="row">

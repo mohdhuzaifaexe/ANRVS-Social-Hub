@@ -65,6 +65,10 @@ export async function tree(path, dest) {
 const tables=["members","sessions","invites","auth_limits","items","events","stations","station_log",
   "campaigns","post_plans","media","item_media","facebook_connection","facebook_schedules",
   "facebook_author_reviews","facebook_moderation"];
+// Newer modules are optional when checking a pre-upgrade installation.
+// Only fixed, allowlisted identifiers can become SQL. No table contents leave the drill.
+const extensions = ["instagram_connection", "x_connection", "reply_assist_usage",
+  "tracker_links", "tracker_batches", "station_proof"];
 const counts=Object.fromEntries(tables.map(t=>[t,"SELECT count(*) FROM public."+t]));
 Object.assign(counts,{
   active:"SELECT count(*) FROM public.members WHERE active",
@@ -83,12 +87,21 @@ Object.assign(counts,{
   columns:"SELECT count(*) FROM information_schema.columns WHERE table_schema='public'",
   required:"SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND (table_name,column_name) IN (('item_media','version_alt'),('item_media','rights'),('item_media','credit'),('media','crop_of'),('media','crop_rect'),('items','comment_blocked'),('station_log','follow_up'),('members','access_version'))",
 });
-const sql = "SELECT 'ANRVS30:' || encode(convert_to(json_build_object("+
-  Object.entries(counts).map(([name,query])=>"'"+name+"',("+query+")").join(",")+
-  ")::text,'UTF8'),'hex');\n";
+function summarySql(fields) {
+  return "SELECT 'ANRVS30:' || encode(convert_to(json_build_object("+
+    Object.entries(fields).map(([name,query])=>"'"+name+"',("+query+")").join(",")+
+    ")::text,'UTF8'),'hex');\n";
+}
+const catalogSql = summarySql(Object.fromEntries(extensions.map(name =>
+  [name, "SELECT to_regclass('public." + name + "') IS NOT NULL"])));
 
-export function compare(expected, actual) {
-  return Object.keys(counts).filter(k=>!Number.isSafeInteger(actual[k]) || actual[k]!==expected[k]);
+export function compare(expected, actual, version = 2) {
+  const keys = Object.keys(counts);
+  if (version === 2) {
+    for (const name of extensions)
+      if (Object.hasOwn(actual, name) || Object.hasOwn(expected, name)) keys.push(name);
+  }
+  return keys.filter(k=>!Number.isSafeInteger(actual[k]) || actual[k] < 0 || actual[k]!==expected[k]);
 }
 
 async function inspect(source, parent, postgres, fingerprint) {
@@ -101,11 +114,20 @@ async function inspect(source, parent, postgres, fingerprint) {
     // Use only a fresh, local configuration in the disposable copy.
     writeFileSync(join(db,"postgresql.conf"),"listen_addresses = ''\nshared_preload_libraries = ''\n");
     writeFileSync(join(db,"postgresql.auto.conf"),"");
-    const result=spawnSync(postgres,["--single","-D",db,"-c","default_transaction_read_only=on","postgres"],
-      {cwd:scratch, input:sql,encoding:"utf8",timeout:300000,windowsHide:true});
-    const row=result.stdout?.match(/ANRVS30:([a-f0-9]+)"/);
-    if(result.status!==0 || !row) throw Error("Offline SQL check failed. Check the installed PostgreSQL version and the Hub schema.");
-    const summary=JSON.parse(Buffer.from(row[1],"hex").toString("utf8"));
+    function readSummary(input) {
+      const result=spawnSync(postgres,["--single","-D",db,"-c","default_transaction_read_only=on","postgres"],
+        {cwd:scratch, input,encoding:"utf8",timeout:300000,windowsHide:true});
+      const row=result.stdout?.match(/ANRVS30:([a-f0-9]+)"/);
+      if(result.status!==0 || !row) throw Error("Offline SQL check failed. Check the installed PostgreSQL version and the Hub schema.");
+      return JSON.parse(Buffer.from(row[1],"hex").toString("utf8"));
+    }
+    const installed = readSummary(catalogSql);
+    const fields = {...counts};
+    for (const name of extensions) {
+      if (typeof installed[name] !== "boolean") throw Error("Incomplete table inventory.");
+      if (installed[name]) fields[name] = "SELECT count(*) FROM public." + name;
+    }
+    const summary=readSummary(summarySql(fields));
     if(summary.required!==8 || summary.invalidImages!==0 || !summary.admins || compare(summary,summary).length)
       throw Error("Schema, administrator or media check failed. Keep the original database intact.");
     return summary;
@@ -152,7 +174,7 @@ export async function backupCheck(base, postgres, name) {
       if ((await tree(backup)).sha256!==source.sha256) throw Error("Backup file verification failed.");
       const snapshot=await inspect(live,folder,postgres,source.sha256);
       checkStopped(live);
-      expected={...source,major:readFileSync(join(backup,"PG_VERSION"),"utf8").trim(),counts:snapshot};
+      expected={version:2,...source,major:readFileSync(join(backup,"PG_VERSION"),"utf8").trim(),counts:snapshot};
       writeFileSync(manifest,JSON.stringify(expected,null,2),{flag:"wx",mode:0o600});
     }
     if ((await tree(backup)).sha256!==expected.sha256) {
@@ -164,7 +186,14 @@ export async function backupCheck(base, postgres, name) {
       throw Error("Insufficient space for a disposable restore.");
     const actual=await inspect(backup,folder,postgres,expected.sha256);
     report.counts=actual;
-    report.mismatches=compare(expected.counts,actual);
+    const version = Object.hasOwn(expected, "version") ? expected.version : 1;
+    if (version !== 1 && version !== 2) throw Error("Unsupported backup manifest version.");
+    report.manifestVersion = version;
+    if (version === 1) {
+      report.note = "Legacy backup. Only original table counts can be compared.";
+      console.log(report.note);
+    }
+    report.mismatches=compare(expected.counts,actual,version);
     if(report.mismatches.length) throw Error("Count mismatch. See the private check report.");
     report.result="Passed";
   } finally {

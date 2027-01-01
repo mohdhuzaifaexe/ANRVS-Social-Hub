@@ -392,7 +392,7 @@ export async function GET(req: NextRequest) {
       if (me.role !== "Admin") throw new Problem("Admin access required.", 403);
       if (days.length !== 1 || !/^[1-9][0-9]{0,4}$/.test(days[0]) || Number(days[0]) > 36500)
         throw new Problem("Enter a whole number of days from 1 to 36500.");
-      return json(await retentionPreview(c, Number(days[0])));
+      return json(await retentionPreview(c, Number(days[0]), await proofReady(c)));
     }
     const inbox = req.nextUrl.searchParams.get("facebookInbox");
     if (inbox !== null) return json(await inboxSnapshot(c, me, inbox));

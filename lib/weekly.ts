@@ -227,7 +227,13 @@ export function weekly(
         );
       })
     : [];
-  const known = threads.some((t) => Date.parse(t.synced) >= start);
+  // A recent sync can contain only newer comments when a thread hits the cap.
+  // Do not turn a wholly unavailable historical week into a zero-reply week.
+  const capped = (t: (typeof threads)[number]) => t.atLimit || t.comments.length >= 50;
+  const known = threads.some((t) =>
+    Date.parse(t.synced) >= start &&
+    (!capped(t) || t.comments.some((c) => Date.parse(c.created) < cutoff)),
+  );
   const replies = responseStats(
     comments.map((r) => ({
       ...r,
@@ -283,7 +289,7 @@ export function weekly(
   else if (!known) warnings.push("No comment sync covers this week.");
   else if (
     threads.length < feed!.posts.length ||
-    threads.some((t) => t.comments.length >= 50 || Date.parse(t.synced) < cutoff - 1)
+    threads.some((t) => capped(t) || Date.parse(t.synced) < cutoff - 1)
   )
     warnings.push("Comment coverage is partial or out of date.");
   if (!desk.proofReady) warnings.push("Independent evidence details are unavailable.");

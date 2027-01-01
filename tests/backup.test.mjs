@@ -51,3 +51,19 @@ test("restore comparisons flag changed and missing counts",()=>{
   delete actual.media;
   assert.deepEqual(compare(counts,actual).sort(),["drafts","media"]);
 });
+
+test("new manifests compare each installed module and legacy counts remain readable", () => {
+  const base = Object.fromEntries(compare({}, {}).map(key => [key, 0]));
+  const names = ["station_proof", "tracker_links", "tracker_batches",
+    "instagram_connection", "x_connection", "reply_assist_usage"];
+  const full = {...base, ...Object.fromEntries(names.map(name => [name, 1]))};
+  assert.deepEqual(compare(base, full, 1), []);
+  assert.deepEqual(compare(full, full), []);
+  for (const name of names) {
+    const partial = {...full};
+    delete partial[name];
+    assert.deepEqual(compare(full, partial), [name]);
+    assert.deepEqual(compare(partial, full), [name]);
+    assert.deepEqual(compare(full, {...full, [name]: 0}), [name]);
+  }
+});

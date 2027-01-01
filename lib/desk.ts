@@ -200,7 +200,7 @@ export type FacebookComment = {
   truncated: boolean;
   replyCheck?: { checked: string; found: boolean; complete?: boolean };
 };
-export type CommentThread = { synced: string; comments: FacebookComment[] };
+export type CommentThread = { synced: string; comments: FacebookComment[]; atLimit?: boolean };
 export function facebookCommentLink(key: string) {
   const [page, post, comment] = key.split(":");
   return "https://www.facebook.com/" + page + "/posts/" + post.split("_").pop() +

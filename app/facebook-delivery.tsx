@@ -41,6 +41,8 @@ export function FacebookDelivery({
     window.location.protocol !== "http:"
   )
     return null;
+  if (desk.preview)
+    return <small>Local preview · Facebook delivery and schedule changes are off.</small>;
   const stop = active && (
     <button
       className="disconnect"

@@ -622,6 +622,8 @@ function visibleThread(thread: CommentThread) {
   // Mask legacy cached messages too, even before the next import.
   return {
     synced: thread.synced,
+    // Preserve coverage without exposing hidden authors or their comment text.
+    ...(thread.comments.length >= 50 ? { atLimit: true } : {}),
     comments: thread.comments.filter(c => !c.own).map(c =>
       c.hidden || containsContact(c.text)
         ? { ...c, hidden: true, text: "[Possible phone, PNR or email hidden]" }
@@ -721,14 +723,20 @@ async function recordDecision(
   target.moderation = {
     version, actor, action, reason, at: result.rows[0].happened.toISOString(),
   };
+  await updateReplyPause(c, [[page, post, target.id].join(":")], blocked(target));
+}
+
+async function updateReplyPause(c: PoolClient, keys: string[], pause: boolean, ownTransition = false) {
+  if (!keys.length) return;
   // A reserved/uncertain send must never turn back into a sendable draft.
   // Keep the writer's text and feedback. Invalidate any open editor or review.
   await c.query(
     `UPDATE items SET comment_blocked=$2, revision=revision+1, updated=clock_timestamp(),
-       state=CASE WHEN $2 AND state IN ('Approved','In review')
+       state=CASE WHEN ($2 OR $3) AND state IN ('Approved','In review')
          AND facebook_delivery IS DISTINCT FROM 'Unconfirmed' THEN 'Draft' ELSE state END
-     WHERE facebook_comment=$1 AND state <> 'Shared'`,
-    [[page, post, target.id].join(":"), blocked(target)],
+     WHERE facebook_comment=ANY($1::text[]) AND state <> 'Shared'
+       AND (NOT $3 OR NOT $2 OR NOT comment_blocked)`,
+    [keys, pause, ownTransition],
   );
 }
 
@@ -736,6 +744,10 @@ async function refreshModeration(
   c: PoolClient, me: Member, page: string, post: string,
   prior: CommentThread | undefined, comments: FacebookComment[],
 ) {
+  // A later author match can hide a comment that already had a draft or approval.
+  // Invalidate those approvals once, without changing revisions on every sync.
+  const ownKeys = comments.filter(x => x.own).map(x => [page, post, x.id].join(":"));
+  await updateReplyPause(c, ownKeys, true, true);
   const returning = comments.filter(x => !prior?.comments.some(y => y.id === x.id));
   const history = new Map<string, Decision>();
   if (returning.length) {
@@ -885,6 +897,8 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
     );
     if (cmd.hide) target.own = "Manual";
     else delete target.own;
+    delete target.replyCheck;
+    await updateReplyPause(c, [[cmd.pageId, post, target.id].join(":")], cmd.hide || blocked(target), true);
     action = cmd.hide ? "hid an own comment in the team inbox" : "restored a hidden comment";
   } else {
     if (target.own || ignored(target)) throw new PageError("Comment is hidden.", 409);

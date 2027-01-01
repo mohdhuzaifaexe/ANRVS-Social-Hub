@@ -324,3 +324,17 @@ test("a snapshot before the week is unavailable, not a measured zero", () => {
   const limited = build({}, { asOf, more: true, posts: [post(1, { published: end })] });
   assert.equal(value(limited.social, "Posts published"), null);
 });
+
+test("a capped thread with only newer visible comments cannot prove a historical zero", () => {
+  const feed = inbox([comment(1, { created: end })]);
+  const thread = feed.threads["11_1"];
+  thread.atLimit = true;
+  const w = build({}, report, feed);
+  assert.equal(value(w.reply, "Pending"), null);
+  assert.match(weeklyCSV(w), /"Pending","","comments"/);
+  thread.comments.push(comment(2));
+  const partial = build({}, report, feed);
+  assert.equal(value(partial.reply, "Pending"), 1);
+  assert.match(partial.warnings.join(" "), /Comment coverage is partial/);
+  assert.equal(value(build({}, report, inbox([])).reply, "Pending"), 0);
+});

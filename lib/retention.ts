@@ -12,7 +12,15 @@ export type RetentionReport = {
 };
 
 // Aggregate only. The admin supplies a hypothetical age for this one request.
-export async function retentionPreview(c: PoolClient, days: number) {
+export async function retentionPreview(c: PoolClient, days: number, hasProof: boolean) {
+  // Preview also supports pre-034A databases. Never refer to an absent proof table.
+  const protectProof = hasProof ? `AND NOT EXISTS (
+    SELECT FROM station_proof p
+    WHERE concat_ws(' ',p.issuer,p.page_ref,p.excerpt,p.original_post,p.correction_url,p.resolution_proof)
+      ~* ('image='||m.id||'([^0-9]|$)')
+       OR strpos(lower(concat_ws(' ',p.issuer,p.page_ref,p.excerpt,p.original_post,p.correction_url,p.resolution_proof)),
+                 lower(m.filename))>0
+  )` : "";
   const result = await c.query<RetentionReport>(`
     WITH boundary AS (SELECT now() - $1::int * interval '24 hours' AS cutoff),
     possible AS (
@@ -28,8 +36,10 @@ export async function retentionPreview(c: PoolClient, days: number) {
         )
         AND NOT EXISTS (
           SELECT FROM items i
-          WHERE concat_ws(' ',i.source,i.body,i.incoming) ~* ('image='||m.id||'([^0-9]|$)')
+          WHERE concat_ws(' ',i.source,i.body,i.incoming,i.title) ~* ('image='||m.id||'([^0-9]|$)')
+             OR strpos(lower(concat_ws(' ',i.source,i.body,i.incoming,i.title)),lower(m.filename))>0
         )
+        ${protectProof}
     )
     SELECT cutoff,
       (SELECT count(*)::int FROM sessions WHERE expires < cutoff) AS sessions,

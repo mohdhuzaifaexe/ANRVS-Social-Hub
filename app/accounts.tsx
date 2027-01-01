@@ -175,7 +175,9 @@ export function Accounts({
             status visible to the team.
           </p>
         )}
-        {admin ? (
+        {desk.preview ? (
+          <p>Local preview uses saved Facebook data. Connection changes and live requests are off.</p>
+        ) : admin ? (
           <>
             {!local ? (
               <p>
@@ -430,12 +432,12 @@ export function Accounts({
           checkReply={(postId, commentId, synced) =>
             save({ ...action("facebookCheckReply"), postId, commentId, synced })}
           syncComments={(postId) => save({ ...action("facebookComments"), postId })}
-          canSync={admin && local}
+          canSync={admin && local && !desk.preview}
           busy={disabled || step !== "idle"}
           sync={() => save(action("facebookSync"))}
         />
       )}
-      {admin && (
+      {admin && !desk.preview && (
         <section className="panel account-steps">
           <h2>Facebook setup</h2>
           <ol>

@@ -507,7 +507,7 @@ export function Analytics({
       </div>
     );
   const canSync =
-    desk.me.role === "Admin" &&
+    !desk.preview && desk.me.role === "Admin" &&
     window.location.hostname === "127.0.0.1" &&
     window.location.protocol === "http:";
   const key = days === 7 ? "week" : "days_28";
@@ -603,7 +603,7 @@ export function Analytics({
         </div>
       </div>
       {tabs}
-      {(!fb.ready ||
+      {!desk.preview && (!fb.ready ||
         fb.status !== "Verified" ||
         fb.insights_grant !== true) && (
         <div className="an-note">

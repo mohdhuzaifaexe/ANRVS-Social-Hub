@@ -1952,3 +1952,18 @@ test("a suspicious comment needs a team review before a single draft", async () 
   });
   await checkComment(db, key, text);
 });
+
+test("a later Page author match pauses only the matching linked reply", async () => {
+  const db = await commentStore();
+  const updates = [];
+  const query = db.query.bind(db);
+  db.query = async (sql, params) => {
+    if (sql.startsWith("UPDATE items SET comment_blocked")) updates.push(params);
+    return query(sql, params);
+  };
+  const other = { ...message, id: "987_2" };
+  await importThread(db, () => ({ data: [message, other] }));
+  await importThread(db, () => ({ data: [{ ...message, from: page }, other] }));
+  const key = [page.id, original.id, message.id].join(":");
+  assert.deepEqual(updates, [[[key], true, true]]);
+});
