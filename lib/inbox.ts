@@ -11,6 +11,7 @@ export type AuthorReview = {
 };
 
 export type Snapshot = {
+  campaignLinks?: Record<string, number[]>;
   reviews?: Record<string, AuthorReview>;
   linked: boolean;
   version: number;

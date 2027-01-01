@@ -54,7 +54,8 @@ test("restore comparisons flag changed and missing counts",()=>{
 
 test("new manifests compare each installed module and legacy counts remain readable", () => {
   const base = Object.fromEntries(compare({}, {}).map(key => [key, 0]));
-  const names = ["station_proof", "tracker_links", "tracker_batches",
+  const names = ["campaign_stations", "campaign_topics", "campaign_comments", "reply_templates",
+    "station_proof", "tracker_links", "tracker_batches",
     "instagram_connection", "x_connection", "reply_assist_usage"];
   const full = {...base, ...Object.fromEntries(names.map(name => [name, 1]))};
   assert.deepEqual(compare(base, full, 1), []);

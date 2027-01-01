@@ -462,12 +462,27 @@ test(
         await call(creator, {...inbox,action:"facebookAuthorReview",commentId:"24",
           profileVersion:0,reviewVersion:0,checked:true});
         const snapshot = async cookie => (await fetch(base+"/api/hub?facebookInbox=1",{headers:{cookie}})).json();
+        const name = "Local links " + random().slice(0,8);
+        await call(admin,{action:"addCampaign",name,starts:"2026-01-01",ends:"2027-01-01",goal:""});
+        const campaign = (await call(admin)).campaigns.find(c => c.name === name).id;
+        const link = {...inbox, action:"facebookCampaignLink",campaign,campaignRevision:1,commentId:"24",linked:true};
+        await call(creator,link,403);
+        await call(admin,{...link,pageId:"1234"},409);
+        await call(admin,{...link,synced:"old"},409);
+        await call(reviewer,link);
+        assert.deepEqual((await snapshot(viewer)).campaignLinks,{[key("24")]:[campaign]});
+        await call(admin,{...link,linked:false},409);
+        await call(admin,{...link,linked:false,campaignRevision:2});
+        assert.deepEqual((await snapshot(viewer)).campaignLinks,{});
+        await call(admin,{...link,campaignRevision:3});
         assert.equal((await call(viewer)).unreadComments,3);
         const race = await Promise.all([admin, reviewer].map(cookie =>
           fetch(base + "/api/hub", {method:"POST",headers:{origin:base,"content-type":"application/json",cookie},body:JSON.stringify(cmd)})));
         assert.deepEqual(race.map(res=>res.status).sort(), [200,409]);
         assert.equal((await call(viewer)).unreadComments,2);
         assert.equal((await snapshot(viewer)).threads[postId].comments[1].moderation.action,"Ignore");
+        assert.deepEqual((await snapshot(viewer)).campaignLinks,{});
+        await call(admin,{...link,linked:false,campaignRevision:4,version:1},409);
         assert.deepEqual((await snapshot(reviewer)).reviews,{});
         assert.equal((await snapshot(creator)).reviews[postId+":24"].checked,true);
         const linked = (id) => ({...draft,category:"Feedback",facebook_comment:key(id),incoming:"Sample "+id});
@@ -1344,6 +1359,79 @@ test(
       assert.deepEqual(result.map((r) => r.status).sort(), [200, 409]);
       await call(admin, action("edit", 7, { draft }), 409);
       await call(admin, action("reopenReply", 7), 403); // unlinked manual reply
+    });
+    await t.test("campaigns keep topic and station identity without duplicating plans", async () => {
+      const { stationKey: basti } = await call(admin,{...sample,name:"Basti",code:"BST"});
+      const topicData = {action:"addTopic",station:"Tanda",kind:"Project",title:"Passenger service",
+        status:"Proposed",notes:"",evidence:"None",reference:"",document_date:null,source:""};
+      const {topic} = await call(admin,topicData);
+      const c = {action:"addCampaign",name:"Tanda - Basti",goal:"",starts:"2027-01-01",ends:"2027-01-31",
+        links:{stations:["Tanda",basti],topics:[topic]}};
+      await call(creator,c,403);
+      await call(admin,{...c,links:{stations:[basti],topics:[topic]}},400);
+      await call(admin,{...c,links:{stations:["Tanda","bogus"],topics:[]}},400);
+      await call(admin,c);
+      const chord = ["Tanda","Akbarpur Junction","Katehari"];
+      await call(reviewer,{...c,name:"Chord",links:{stations:chord,topics:[]}});
+      await call(admin,{...sample,station:basti,action:"editStation",revision:1,name:"Basti Road",code:"BST"});
+      await call(admin,{...topicData,action:"editTopic",revision:1,topic,title:"New title"});
+      const desk = await call(viewer);
+      const route = desk.campaigns.find(r=>r.name===c.name);
+      assert.deepEqual(route.stations.sort(),[basti,"Tanda"].sort());
+      assert.deepEqual(route.topics,[topic]);
+      assert.equal(desk.campaigns.filter(r=>r.name==="Chord").length,1);
+      assert.deepEqual(desk.campaigns.find(r=>r.name==="Chord").stations.sort(),chord.sort());
+      const {id} = await call(creator,{action:"create",draft:{...draft,kind:"Post",category:"Demand"}});
+      const get = async () => (await call(viewer)).items.find(i => i.id===id);
+      assert.equal((await get()).campaign,null);
+      const writer = (await call(creator)).me.id;
+      await call(admin,{action:"planPost",id,revision:1,day:c.starts,time:"12:00",assignee:writer,campaign:route.id});
+      const update = {...c,action:"editCampaign",id:route.id,revision:1,goal:"Updated"};
+      await call(reviewer,update);
+      await call(admin,update,409);
+      assert.equal((await get()).campaign,route.id);
+      await call(creator,{action:"submit",id,revision:2});
+      const assign = {action:"assignReviewer",id,revision:3,reviewer:writer};
+      await call(admin,assign,400);
+      await call(creator,assign,403);
+      await call(viewer,assign,403);
+      const other = (await call(await member("Reviewer"))).me.id;
+      const race = await Promise.all([admin,reviewer].map(cookie =>
+        fetch(base+"/api/hub",{method:"POST",headers:{origin:base,"content-type":"application/json",cookie},
+          body:JSON.stringify({...assign,reviewer:other})})));
+      assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+      const assigned = await get();
+      assert.equal(assigned.assignee,writer);
+      assert.equal(assigned.reviewer_id,other);
+      assert.equal(assigned.revision,4);
+      await call(admin,{action:"approve",id,revision:4},403);
+      await call(admin,{action:"memberAccess",memberId:other,operation:"suspend",version:1});
+      await call(admin,{...assign,revision:4,reviewer:other},400);
+      await call(admin,{...assign,revision:4,reviewer:(await call(reviewer)).me.id});
+      await call(reviewer,{action:"approve",id,revision:5});
+      assert.equal((await get()).reviewer_id,null);
+      assert.equal((await get()).assignee,writer);
+      const own = await call(admin,{action:"create",draft:{...draft,category:"Feedback"}});
+      await call(admin,{action:"submit",id:own.id,revision:1});
+      await call(admin,{...assign,id:own.id,revision:2,reviewer:(await call(admin)).me.id},400);
+      await call(admin,{action:"approve",id:own.id,revision:2},403);
+    });
+    await t.test("Hindi templates check permissions, privacy and concurrent edits without creating replies", async () => {
+      const template = {action:"saveTemplate",topic:"Public sources",body:"कृपया आधिकारिक लिंक साझा करें।"};
+      const before = await call(creator);
+      for (const cookie of [creator,viewer]) await call(cookie,template,403);
+      for (const detail of ["98765 43210","qa@example.org","PNR"]) {
+        await call(admin,{...template,body:template.body+detail},400);
+        await call(reviewer,{...template,topic:detail},400);
+      }
+      await call(reviewer,template);
+      const saved = (await call(creator)).templates.find(t=>t.topic===template.topic);
+      assert.equal(saved.body,template.body);
+      const update = {...template,...saved,body:"कृपया सार्वजनिक लिंक साझा करें।"};
+      await call(admin,update);
+      await call(reviewer,update,409);
+      assert.deepEqual((await call(viewer)).templates,[]);
+      assert.equal((await call(creator)).items.length,before.items.length);
     });
     const account = {
       name: "test" + random().slice(0, 12),

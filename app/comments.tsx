@@ -84,6 +84,7 @@ export function Comments({
   const [mode, setMode] = useState<CheckScope>("needed");
   const [order, setOrder] = useState("new");
   const [filter, choose] = useState("All");
+  const [campaign, setCampaign] = useState(0);
   const [query, search] = useState("");
   const [station, locate] = useState("*");
   const [owner, assignFilter] = useState("*");
@@ -127,7 +128,7 @@ export function Comments({
     }
     return () => controller.abort();
   }, [fb, retry]);
-  useEffect(() => more(15), [filter, query, station, owner, post, authorView]);
+  useEffect(() => more(15), [filter, query, station, owner, post, authorView, campaign]);
   const rows = useMemo(
     () =>
       snapshot ? inboxRows(desk, snapshot, attribution, analyzeComment) : [],
@@ -144,6 +145,7 @@ export function Comments({
   const needle = clean(query);
   const searched = rows.filter(
     (r) =>
+      (!campaign || snapshot?.campaignLinks?.[r.key]?.includes(campaign)) &&
       (post === "*" || r.post.id === post) &&
       (station === "*" ||
         (station === "" ? !r.keys.length : r.keys.includes(station))) &&
@@ -232,6 +234,7 @@ export function Comments({
   }
   const unread = rows.filter((r) => r.unread).length;
   const clear = () => {
+    setCampaign(0);
     search("");
     locate("*");
     assignFilter("*");
@@ -389,7 +392,9 @@ export function Comments({
           );
         else if (count) {
           message(
-            action === "facebookModerate"
+            action === "facebookCampaignLink"
+              ? "Campaign links updated locally."
+              : action === "facebookModerate"
               ? "Team decision saved locally. Nothing changed on Facebook."
               : action === "facebookInboxSeen"
               ? "Marked all loaded comments as read for you."
@@ -862,6 +867,12 @@ export function Comments({
           />
         )}
         <div className="ci-filters">
+          {desk.editorialReady && !!desk.campaigns.length &&
+            <select aria-label="Filter by campaign" value={campaign} disabled={checking}
+              onChange={e => setCampaign(Number(e.target.value))}>
+              <option value={0}>All campaigns</option>
+              {desk.campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>}
           <input
             disabled={checking}
             type="search"
@@ -1063,10 +1074,31 @@ export function Comments({
               <p dir="auto">
                 {comment.text || "No text available. Check the original."}
               </p>
+              {!r.ignored && desk.editorialReady && !!desk.campaigns.length &&
+                (manager || !!snapshot?.campaignLinks?.[r.key]?.length) &&
+                <details className="ed-box">
+                  <summary>Campaigns · {desk.campaigns.filter(c => snapshot?.campaignLinks?.[r.key]?.includes(c.id))
+                    .map(c => c.name).join(", ") || "Link a campaign"}</summary>
+                  {manager && <div className="ed-options">{desk.campaigns.map(c =>
+                    <label key={c.id}>
+                      <input type="checkbox" disabled={locked} checked={!!snapshot?.campaignLinks?.[r.key]?.includes(c.id)}
+                        onChange={e => void run("facebookCampaignLink", {
+                          postId: r.post.id, commentId: comment.id, synced: r.synced,
+                          version: comment.assignmentVersion ?? 0, campaign: c.id,
+                          campaignRevision: c.revision, linked: e.target.checked,
+                        })} />
+                      {c.name}
+                    </label>)}</div>}
+                </details>}
               {(r.reason || comment.moderation || manager) && (
                 <div className="ci-moderation">
                   <div>
                     {r.reason && <strong>Needs review · {labels[r.reason]}</strong>}
+                    {r.reason && <small>Owner · {members.find(m => m.id === r.owner)?.name ?? "Unassigned"} · {
+                      r.reason === "private" ? "Keep personal details private. Leave this out of bulk replies."
+                      : r.reason === "shortened" ? "Read the entire original before deciding."
+                      : "Check the original in context, then mark reviewed or ignore."
+                    }</small>}
                     {comment.moderation && (
                       <small>
                         Team decision · {comment.moderation.action} · {labels[comment.moderation.reason]} ·{" "}

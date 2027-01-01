@@ -158,6 +158,37 @@ const proofFields = z.strictObject({
   correction_url: proofLink,
   resolution_proof: proofLink,
 });
+async function editorialReady(c: PoolClient) {
+  return Boolean((await c.query(`SELECT to_regclass('reply_templates') IS NOT NULL
+    AND to_regclass('campaign_comments') IS NOT NULL AND to_regclass('campaign_topics') IS NOT NULL
+    AND to_regclass('campaign_stations') IS NOT NULL AND EXISTS (
+      SELECT 1 FROM pg_attribute WHERE attrelid='items'::regclass AND attname='reviewer_id' AND NOT attisdropped
+    ) AS ready`)).rows[0].ready);
+}
+async function requireEditorial(c: PoolClient) {
+  if (!await editorialReady(c))
+    throw new Problem("Run local database setup for campaign links, reviewers and templates.", 409);
+}
+// The caller owns the campaign row. Topic identity survives later record revisions.
+async function saveCampaignLinks(c: PoolClient, id: number, links: unknown) {
+  await requireEditorial(c);
+  const list = z.array(z.string().min(1).max(128)).max(500);
+  const { stations, topics } = z.object({ stations: list, topics: list }).parse(links);
+  const active = await trackerReady(c)
+    ? "AND NOT EXISTS (SELECT 1 FROM tracker_links t WHERE t.topic=l.topic AND NOT t.active)" : "";
+  const records = (await c.query(`SELECT DISTINCT ON (topic) topic, revision, station FROM station_log l
+    WHERE topic=ANY($1::text[]) ${active} ORDER BY topic, revision DESC`, [topics])).rows;
+  if (records.length !== topics.length || records.some(r => !stations.includes(r.station)))
+    throw new Problem("Choose each current record once and include its station.");
+  await c.query("DELETE FROM campaign_stations WHERE campaign=$1", [id]);
+  const saved = await c.query(`INSERT INTO campaign_stations(campaign,station)
+    SELECT $1,station FROM stations WHERE station=ANY($2::text[])`, [id, stations]);
+  if (saved.rowCount !== stations.length) throw new Problem("Choose each existing station only once.");
+  await c.query("DELETE FROM campaign_topics WHERE campaign=$1 AND NOT(topic=ANY($2::text[]))", [id, topics]);
+  await c.query(`INSERT INTO campaign_topics(campaign,topic,linked_revision)
+    SELECT $1,u.topic,u.rev FROM unnest($2::text[],$3::int[]) AS u(topic,rev)
+    ON CONFLICT DO NOTHING`, [id, records.map(r => r.topic), records.map(r => r.revision)]);
+}
 async function proofReady(c: PoolClient) {
   return !!(await c.query("SELECT to_regclass('public.station_proof') AS proof")).rows[0].proof;
 }
@@ -296,6 +327,8 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
         },
         400,
       );
+    if ((e as { code?: string }).code === "55P03")
+      return json({ error: "A member is being updated. Refresh the workspace." }, 409);
     if ((e as { code?: string }).code === "23505") {
       const field = (e as { constraint?: string }).constraint;
       if (field === "items_facebook_comment")
@@ -395,7 +428,21 @@ export async function GET(req: NextRequest) {
       return json(await retentionPreview(c, Number(days[0]), await proofReady(c)));
     }
     const inbox = req.nextUrl.searchParams.get("facebookInbox");
-    if (inbox !== null) return json(await inboxSnapshot(c, me, inbox));
+    if (inbox !== null) {
+      const data = await inboxSnapshot(c, me, inbox);
+      if (!await editorialReady(c)) return json(data);
+      const campaignLinks: Record<string, number[]> = {};
+      const links = await c.query(`SELECT l.* FROM campaign_comments l JOIN facebook_connection f
+        ON f.page_id=l.page_id WHERE f.slot=1 AND f.revision::text=$1`, [inbox]);
+      for (const l of links.rows) {
+        const thread: CommentThread | undefined = data.threads[l.post_id];
+        if (thread?.comments.some(e => e.id === l.comment_id && !e.own && e.moderation?.action !== "Ignore")) {
+          const key = [l.page_id,l.post_id,l.comment_id].join(":");
+          (campaignLinks[key] ??= []).push(l.campaign);
+        }
+      }
+      return json({ ...data, campaignLinks });
+    }
     const post = req.nextUrl.searchParams.get("facebookThread");
     if (post !== null)
       return json(await savedComments(c, post, req.nextUrl.searchParams.get("revision")));
@@ -488,10 +535,14 @@ export async function GET(req: NextRequest) {
       to_char(l.follow_up,'YYYY-MM-DD') AS follow_up, m.name AS editor
       FROM station_log l JOIN members m ON m.id=l.actor ${proofJoin} ${activeTopics} ORDER BY l.updated DESC, l.revision DESC, l.topic`)
     ).rows;
+    const ready = await editorialReady(c);
+    const extra = ready ? `
+      ARRAY(SELECT station FROM campaign_stations WHERE campaign=c.id ORDER BY station) AS stations,
+      ARRAY(SELECT topic FROM campaign_topics WHERE campaign=c.id ORDER BY topic) AS topics,` : "";
     const campaigns = (
-      await c.query(`SELECT id,name,goal,revision,
+      await c.query(`SELECT id,name,goal,revision,${extra}
         to_char(starts,'YYYY-MM-DD') AS starts,to_char(ends,'YYYY-MM-DD') AS ends
-        FROM campaigns ORDER BY starts DESC,id DESC`)
+        FROM campaigns c ORDER BY starts DESC,id DESC`)
     ).rows;
     return json({
       unreadComments: (await c.query(
@@ -508,6 +559,9 @@ export async function GET(req: NextRequest) {
         FROM facebook_schedules s JOIN members m ON m.id=s.actor
         WHERE s.status<>'Scheduled' ORDER BY s.updated DESC,s.id DESC LIMIT 50`)).rows,
       proofReady: hasProof,
+      editorialReady: ready,
+      templates: ready && me.role !== "Viewer"
+        ? (await c.query("SELECT id,topic,body,revision FROM reply_templates ORDER BY topic,id")).rows : [],
       replyAssistance: me.role !== "Viewer" ? config()?.mode ?? "off" : "off",
       preview: process.env.ANRVS_PREVIEW === "1",
       facebook: await facebookStatus(c),
@@ -816,6 +870,10 @@ export async function POST(req: NextRequest) {
           "Use the local 127.0.0.1 workspace for Facebook setup.",
           403,
         );
+      if (action === "facebookCampaignLink") {
+        await requireEditorial(c);
+        return json(await manageInbox(c, me, input));
+      }
       if (action === "facebookDraftBatch") return draftBatch(c, me, input);
       if (action === "facebookModerate" || action === "facebookAuthorReview" || action === "facebookInboxSeen" || action === "facebookAssignComment" || action === "facebookOwnComment")
         return json(await manageInbox(c, me, input));
@@ -989,6 +1047,28 @@ export async function POST(req: NextRequest) {
     if (me.role === "Viewer") throw new Problem("Read-only access.", 403);
     if (action === "editImage" || action === "deleteImage")
       return changeImage(c, me, input);
+    if (action === "saveTemplate") {
+      if (!["Admin","Reviewer"].includes(me.role)) throw new Problem("Reviewer access required.", 403);
+      await requireEditorial(c);
+      const t = z.object({
+        id: integer.optional(), revision: integer.optional(),
+        topic: z.string().trim().min(1).max(80),
+        body: z.string().trim().max(1500).regex(/\p{Script=Devanagari}/u, "Include Hindi reply text."),
+      }).parse(input);
+      if (privateReply(t.body) || privateReply(t.topic) || (t.topic + t.body).includes("\0"))
+        throw new Problem("Remove contact or booking details from the template.");
+      const values = [t.topic, t.body, me.id];
+      if (t.id) {
+        const changed = await c.query(`UPDATE reply_templates SET topic=$1,body=$2,updated_by=$3,
+          revision=revision+1 WHERE id=$4 AND revision=$5`, [...values,t.id,integer.parse(t.revision)]);
+        if (!changed.rowCount) throw new Problem("Template changed. Refresh the workspace.", 409);
+      } else {
+        await c.query("INSERT INTO reply_templates(topic,body,updated_by) VALUES($1,$2,$3)", values);
+      }
+      await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [me.id,
+        t.id ? "edited a Hindi reply template" : "created a Hindi reply template"]);
+      return json({ message: "Reply template saved." });
+    }
     if (action === "addCampaign" || action === "editCampaign") {
       if (!["Admin", "Reviewer"].includes(me.role))
         throw new Problem(
@@ -999,13 +1079,14 @@ export async function POST(req: NextRequest) {
       if (f.ends < f.starts)
         throw new Problem("End date must be on or after the start date.");
       const values = [f.name, f.goal, f.starts, f.ends];
+      let id: number;
       if (action === "addCampaign") {
-        await c.query(
-          "INSERT INTO campaigns(name,goal,starts,ends) VALUES($1,$2,$3,$4)",
+        id = (await c.query(
+          "INSERT INTO campaigns(name,goal,starts,ends) VALUES($1,$2,$3,$4) RETURNING id",
           values,
-        );
+        )).rows[0].id;
       } else {
-        const id = integer.parse(input.id);
+        id = integer.parse(input.id);
         const locked = await c.query(
           "SELECT 1 FROM campaigns WHERE id=$1 AND revision=$2 FOR UPDATE",
           [id, integer.parse(input.revision)],
@@ -1027,6 +1108,7 @@ export async function POST(req: NextRequest) {
           [...values, id],
         );
       }
+      if (input.links !== undefined) await saveCampaignLinks(c, id, input.links);
       await c.query("INSERT INTO events(actor,action) VALUES ($1,$2)", [
         me.id,
         (action === "addCampaign" ? "created campaign " : "edited campaign ") +
@@ -1052,7 +1134,7 @@ export async function POST(req: NextRequest) {
         .catch((error: { code?: string }) => {
           if (error.code === "23503")
             throw new Problem(
-              "This station has linked posts, replies, records or images. Nothing was deleted. Refresh to see the latest work.",
+              "This station has linked posts, replies, campaigns, records or images. Nothing was deleted. Refresh to see the latest work.",
               409,
             );
           throw error;
@@ -1288,6 +1370,19 @@ export async function POST(req: NextRequest) {
       (await c.query("SELECT 1 FROM facebook_schedules WHERE item=$1 AND status='Scheduled'", [id])).rowCount)
       throw new Problem("Ask an admin to cancel Facebook scheduling before changing this post.", 409);
     const reviewer = ["Admin", "Reviewer"].includes(me.role);
+    if (action === "assignReviewer") {
+      if (!reviewer) throw new Problem("Reviewer access required.", 403);
+      await requireEditorial(c);
+      if (row.state !== "In review") throw new Problem("This item is no longer in review.", 409);
+      const next = integer.nullable().parse(input.reviewer);
+      if (next === row.author) throw new Problem("The writer cannot review this item.");
+      if (next !== null && !(await c.query(
+        "SELECT 1 FROM members WHERE id=$1 AND active AND role IN ('Admin','Reviewer') FOR SHARE NOWAIT",
+        [next],
+      )).rowCount) throw new Problem("Choose an active reviewer or admin.");
+      await c.query("UPDATE items SET reviewer_id=$2,revision=revision+1 WHERE id=$1", [id,next]);
+      return record(id, next === null ? "cleared the reviewer" : "assigned reviewer #" + next);
+    }
     if (action === "createVersions") {
       if (!canAdapt(row, me))
         throw new Problem(
@@ -1426,6 +1521,7 @@ export async function POST(req: NextRequest) {
       ["approve", "return"].includes(action) &&
       row.state === "In review" &&
       reviewer &&
+      (!row.reviewer_id || row.reviewer_id === me.id) &&
       me.id !== row.author
     ) {
       if (action === "approve") {

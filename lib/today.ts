@@ -2,6 +2,7 @@ import { attribution, linkedPosts, type AnalyticsSnapshot } from "./analytics";
 import { analyzeComment } from "./assistant";
 import { dayLabel, indiaDay, plusDays } from "./calendar";
 import { idea, promptFor, type Desk, type Entry, type Item } from "./desk";
+import { reviewerLabel } from "./editorial";
 import { independentlyReviewed, isClosed, latestRecords } from "./evidence";
 import { inboxRows, type Snapshot } from "./inbox";
 import { labels } from "./moderation.mjs";
@@ -213,7 +214,8 @@ export function todayBoard(
         item.platform +
         " · Since " +
         dayLabel(indiaDay(Date.parse(item.updated))) +
-        (item.author === desk.me.id ? " · Needs another reviewer" : ""),
+        (item.reviewer_id ? " · Reviewer · " + reviewerLabel(desk, item)
+          : item.author === desk.me.id ? " · Needs another reviewer" : ""),
       target: { kind: "review", item },
     }));
   return { urgent, follow, reviews, questions: questions(desk, inbox, analytics, records, today) };

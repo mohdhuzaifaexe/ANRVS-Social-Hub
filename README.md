@@ -624,3 +624,24 @@ Open **Overview → Today**. The date rolls over at midnight in India. The board
 4. **Station question** ranks stations by the fewest shared posts visible in the last 28 IST dates, then by today's plans, open work and last coverage. Saved Facebook posts use publication dates and station labels. Other shared Hub items use their last update as an estimate. A post linked in both places is counted once per station. **Next station** cycles through eligible questions. **Use idea** opens an editable Hindi draft for writers. Viewers can inspect the board without creating a draft.
 
 The question check uses station keys, normalized wording and topic rules. Open posts on the same topic block another suggestion. A match on today or the six preceding IST dates is skipped unless an open station record matching the question title has a newer, independently reviewed document. Surveys, petitions and field reports cannot lift this restriction. Use **View evidence** to inspect the record. Title and topic matching are conservative heuristics. Always check the source and public wording before sharing.
+
+## ANRVS-040 to 042 · Campaigns, review assignments and Hindi templates
+
+Stop the local app and workers. With the owner's approval run `node scripts/local.mjs --stop` and
+`node scripts/local.mjs --backup-check`. Only after the offline restore passes, run
+`node scripts/local.mjs --setup-only` once, then `START.cmd --preview`. Preview saves local edits.
+The previous schema still supports the existing screens. Setup enables the new controls.
+Backup comparisons include each installed campaign link table and reply templates.
+
+- Calendar → New or Edit campaign. Select stations and records. A record includes its station.
+  Records follow their topic across revisions. A link is not proof of any claim.
+  The existing campaign dates, planned posts and calendar assignees remain independent.
+- Comments → Campaigns. Admins and reviewers can link or unlink a visible comment locally.
+  Only Page, post, comment and campaign IDs are stored in the link. The campaign filter
+  applies to the saved inbox. Hidden and ignored comments do not show links.
+- Review queue → open an item → Save reviewer. Admins and reviewers can assign a different
+  active reviewer or admin from the writer, reassign or clear. My reviews shows your queue.
+  Unassigned work follows the original review rules. Assignment ends when review ends.
+- Replies → Hindi reply templates. Admins and reviewers maintain templates by topic.
+  Writers choose one in a single reply, check it against the original post and confirm
+  replacement of existing text. The picker never submits, publishes or fills a batch.

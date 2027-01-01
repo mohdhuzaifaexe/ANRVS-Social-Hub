@@ -89,6 +89,11 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
                     <b>{m.name}</b>
                     {me.id === m.id ? " (you)" : ""}
                     <small>{m.role}</small>
+                    {desk.editorialReady && desk.items.some(i => i.reviewer_id === m.id) && (
+                      <small>{desk.items.filter(i => i.reviewer_id === m.id).length} reviews · {
+                        m.active && ["Admin", "Reviewer"].includes(m.role) ? "Assigned" : "Needs reassignment"
+                      }</small>
+                    )}
                     {m.session_count !== null && (
                       <small>
                         {m.session_count} active sessions

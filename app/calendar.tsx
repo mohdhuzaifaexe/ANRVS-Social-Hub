@@ -1,4 +1,5 @@
 "use client";
+import { CampaignFields, CampaignSummary } from "./editorial";
 import { useEffect, useRef, useState } from "react";
 import {
   CalendarPlus,
@@ -141,10 +142,16 @@ export function PlanDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const values = Object.fromEntries(new FormData(e.currentTarget));
+          const form = new FormData(e.currentTarget);
+          const values = Object.fromEntries(form);
+          delete values.stations;
+          delete values.topics;
           if (model.type === "campaign")
             save({
               ...values,
+              links: desk.editorialReady ? {
+                stations: form.getAll("stations"), topics: form.getAll("topics"),
+              } : undefined,
               action: camp ? "editCampaign" : "addCampaign",
               id: camp?.id,
               revision: camp?.revision,
@@ -172,6 +179,7 @@ export function PlanDialog({
                 placeholder="Tanda passenger service"
               />
             </label>
+            <CampaignFields desk={desk} campaign={camp} />
             <label>
               Goal
               <textarea
@@ -694,6 +702,7 @@ export function Calendar({
                   {dayLabel(c.starts)} – {dayLabel(c.ends)}
                 </small>
                 {c.goal && <p>{c.goal}</p>}
+                <CampaignSummary desk={desk} campaign={c} />
                 <progress
                   max={linked.length || 1}
                   value={shared}

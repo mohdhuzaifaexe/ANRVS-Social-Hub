@@ -1,4 +1,6 @@
 "use client";
+import { inScope, reviewerLabel, scopes } from "../lib/editorial";
+import { ReviewerField, SetupNotice, Templates, TemplatePicker } from "./editorial";
 import { usePager } from "./pager";
 import { useEffect, useState } from "react";
 import {
@@ -207,7 +209,9 @@ export default function Home() {
     go(t.kind === "comment" ? 12 : 6);
     setDestination(t);
   }
+  const [reviewScope, setReviewScope] = useState(scopes[0]);
   function clearFilters() {
+    setReviewScope(scopes[0]);
     setChannel("");
     setAuthor("");
     setCategory("");
@@ -348,6 +352,7 @@ export default function Home() {
         reopenPost: "Back in Draft. Edit and submit for a new review.",
         reopenReply: "Back in Draft. Edit and submit for a new review.",
         submit: "Sent for review",
+        assignReviewer: "Reviewer saved",
         approve: "Approved",
         return: "Changes requested",
         shared: "Public link saved",
@@ -575,7 +580,7 @@ export default function Home() {
     (i) =>
       (page !== 1 || i.kind === "Post") &&
       (page !== 2 || i.kind === "Reply") &&
-      (page !== 3 || i.state === "In review") &&
+      (page !== 3 || (i.state === "In review" && inScope(desk, i, reviewScope))) &&
       (!filter || i.state === filter) &&
       (!station || i.station === station) &&
       (!channel || i.platform === channel) &&
@@ -606,7 +611,7 @@ export default function Home() {
     !author &&
     !category;
   const itemPage = paginateItems(visible,
-    [page, all, filter, station, query, channel, author, category], 20, "Workspace");
+    [page, all, filter, station, query, channel, author, category, reviewScope], 20, "Workspace");
   const show = compactList ? visible.slice(0, 6) : itemPage.rows;
   const own = item?.author === me.id,
     edit = write && own && ["Draft", "Changes"].includes(item!.state);
@@ -828,6 +833,13 @@ export default function Home() {
                   </button>
                 )}
               </div>
+              {(page === 2 || page === 3) && !desk.editorialReady && review && <SetupNotice />}
+              {page === 2 && desk.editorialReady && review &&
+                <Templates templates={desk.templates ?? []} busy={busy} save={act} />}
+              {page === 3 && desk.editorialReady && <div className="ed-row" role="group" aria-label="Review assignments">
+                {scopes.map(s => <button key={s} aria-pressed={reviewScope === s}
+                  onClick={() => setReviewScope(s)}>{s}</button>)}
+              </div>}
               <div className="controls">
                 <label className="search">
                   <Search />
@@ -932,6 +944,7 @@ export default function Home() {
                     {t.title}
                     <small>
                       {t.kind} · {label(t.station)} · {t.writer}
+                      {desk.editorialReady && t.state === "In review" && " · Reviewer · " + reviewerLabel(desk, t)}
                       {t.schedule_status === "Scheduled" && " · Scheduled " + t.schedule_at?.replace("T"," ") + " IST"}
                     </small>
                   </span>
@@ -1309,6 +1322,8 @@ export default function Home() {
                       />
                     </>
                   )}
+                  {draft.kind === "Reply" && <TemplatePicker templates={desk.templates ?? []}
+                    current={draft.body} apply={body => patch({ body })} />}
                   <label>
                     {draft.kind} text
                     <textarea
@@ -1467,8 +1482,11 @@ export default function Home() {
                       )}
                     </div>
                   )}
+                  {item.state === "In review" && desk.editorialReady && review &&
+                    <ReviewerField desk={desk} item={item} key={item.id + "-" + item.revision} busy={busy}
+                      save={reviewer => change("assignReviewer", { reviewer })} />}
                   {item.state === "In review" &&
-                    (review && !own ? (
+                    (review && !own && (!item.reviewer_id || item.reviewer_id === me.id) ? (
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();

@@ -10,6 +10,7 @@ import "./comments.css";
 import "./analytics.css";
 import "./strategy.css";
 import "./today.css";
+import "./editorial.css";
 export const metadata = {
   title: "Social Hub · ANRVS",
   description: "Editorial workspace for Ambedkar Nagar Railway Vikas Samiti",

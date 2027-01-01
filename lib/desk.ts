@@ -75,7 +75,10 @@ export type Draft = {
   category: string;
   source: string;
 };
+export type ReplyTemplate = { id: number; topic: string; body: string; revision: number };
 export type Campaign = {
+  stations?: string[];
+  topics?: string[];
   id: number;
   name: string;
   goal: string;
@@ -84,6 +87,7 @@ export type Campaign = {
   revision: number;
 };
 export type Item = Draft & {
+  reviewer_id?: number | null;
   comment_blocked?: boolean;
   schedule_status?: "Scheduled" | "Cancelled" | "Failed" | "Published" | "Unconfirmed" | "Recorded" | null;
   schedule_note?: string | null;
@@ -238,6 +242,8 @@ export type Desk = {
   };
   media: Media[];
   campaigns: Campaign[];
+  editorialReady?: boolean;
+  templates?: ReplyTemplate[];
   directory: Station[];
   log: Entry[];
   hasRecovery: boolean;

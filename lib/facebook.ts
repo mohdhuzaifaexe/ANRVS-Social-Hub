@@ -784,6 +784,13 @@ const inboxBase = z.object({
 });
 const inboxCommand = z.discriminatedUnion("action", [
   inboxBase.extend({
+    action: z.literal("facebookCampaignLink"),
+    postId, commentId: postId, synced: z.string().max(40),
+    version: z.number().int().nonnegative(),
+    campaign: z.number().int().positive(), campaignRevision: z.number().int().positive(),
+    linked: z.boolean(),
+  }).strict(),
+  inboxBase.extend({
     action: z.literal("facebookModerate"),
     postId, commentId: postId, synced: z.string().max(40),
     version: z.number().int().nonnegative(),
@@ -856,6 +863,23 @@ export async function manageInbox(c: PoolClient, me: Member, input: unknown) {
       "The comment or assignment changed. Refresh the inbox.",
       409,
     );
+  if (cmd.action === "facebookCampaignLink") {
+    if (target.own || ignored(target)) throw new PageError("Comment is hidden.", 409);
+    const updated = await c.query(
+      "UPDATE campaigns SET revision=revision+1 WHERE id=$1 AND revision=$2 RETURNING name",
+      [cmd.campaign, cmd.campaignRevision],
+    );
+    if (!updated.rowCount) throw new PageError("Campaign changed. Refresh the workspace.", 409);
+    const changed = await c.query(cmd.linked
+      ? "INSERT INTO campaign_comments(campaign,page_id,post_id,comment_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING"
+      : "DELETE FROM campaign_comments WHERE campaign=$1 AND page_id=$2 AND post_id=$3 AND comment_id=$4",
+      [cmd.campaign, cmd.pageId, post, cmd.commentId],
+    );
+    if (!changed.rowCount) throw new PageError("Link changed. Refresh the inbox.", 409);
+    await c.query("INSERT INTO events(actor,action) VALUES($1,$2)", [me.id,
+      (cmd.linked ? "linked a comment to " : "unlinked a comment from ") + updated.rows[0].name]);
+    return { campaignSaved: true };
+  }
   if (cmd.action === "facebookAuthorReview") {
     if (target.own || cmd.profileVersion !== connection.profile_version ||
         (cmd.checked && (target.hidden || target.truncated || !target.text.trim())))

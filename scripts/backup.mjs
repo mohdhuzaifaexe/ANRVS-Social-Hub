@@ -68,7 +68,8 @@ const tables=["members","sessions","invites","auth_limits","items","events","sta
 // Newer modules are optional when checking a pre-upgrade installation.
 // Only fixed, allowlisted identifiers can become SQL. No table contents leave the drill.
 const extensions = ["instagram_connection", "x_connection", "reply_assist_usage",
-  "tracker_links", "tracker_batches", "station_proof"];
+  "tracker_links", "tracker_batches", "station_proof",
+  "campaign_stations", "campaign_topics", "campaign_comments", "reply_templates"];
 const counts=Object.fromEntries(tables.map(t=>[t,"SELECT count(*) FROM public."+t]));
 Object.assign(counts,{
   active:"SELECT count(*) FROM public.members WHERE active",

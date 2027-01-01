@@ -281,3 +281,37 @@ CREATE TABLE IF NOT EXISTS station_proof (
   CHECK ((reviewer IS NULL) = (reviewed_at IS NULL)),
   CHECK ((original_post = '') = (correction_url = ''))
 );
+
+-- ANRVS-040 to 042. Campaign membership is independent of the calendar.
+CREATE TABLE IF NOT EXISTS campaign_stations (
+ campaign integer REFERENCES campaigns, station text REFERENCES stations,
+ PRIMARY KEY(campaign,station)
+);
+CREATE TABLE IF NOT EXISTS campaign_topics (
+ campaign integer REFERENCES campaigns, topic text, linked_revision integer NOT NULL,
+ PRIMARY KEY(campaign,topic),
+ FOREIGN KEY(topic,linked_revision) REFERENCES station_log(topic,revision)
+);
+CREATE TABLE IF NOT EXISTS campaign_comments (
+ campaign integer REFERENCES campaigns, page_id text, post_id text, comment_id text,
+ PRIMARY KEY(campaign,page_id,post_id,comment_id)
+);
+CREATE INDEX IF NOT EXISTS campaign_comments_by_page ON campaign_comments(page_id,post_id);
+
+ALTER TABLE items ADD COLUMN IF NOT EXISTS reviewer_id integer REFERENCES members
+ CHECK (reviewer_id IS NULL OR (reviewer_id <> author AND state='In review'));
+-- Includes state transitions made by moderation and comment resync.
+CREATE OR REPLACE FUNCTION clear_item_reviewer() RETURNS trigger AS $$
+BEGIN
+ IF NEW.state <> 'In review' THEN NEW.reviewer_id := NULL; END IF;
+ RETURN NEW;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS clear_reviewer ON items;
+CREATE TRIGGER clear_reviewer BEFORE UPDATE OF state ON items
+ FOR EACH ROW EXECUTE FUNCTION clear_item_reviewer();
+
+CREATE TABLE IF NOT EXISTS reply_templates (
+ id serial PRIMARY KEY, topic text NOT NULL CHECK(length(topic) BETWEEN 1 AND 80),
+ body text NOT NULL CHECK(length(body) BETWEEN 1 AND 1500),
+ revision integer NOT NULL DEFAULT 1, updated_by integer NOT NULL REFERENCES members
+);
