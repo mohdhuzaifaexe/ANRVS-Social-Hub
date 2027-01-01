@@ -1,5 +1,6 @@
 "use client";
 
+import { WeeklyReport } from "./weekly";
 import { StrategyBoard } from "./strategy";
 import { useEffect, useState } from "react";
 import {
@@ -425,6 +426,7 @@ export function Analytics({
 }) {
   const fb = desk.facebook;
   const [saved, set] = useState<{
+    pageId: string;
     revision: number;
     report: AnalyticsSnapshot | null;
   } | null>(null);
@@ -433,6 +435,7 @@ export function Analytics({
   const [days, period] = useState<7 | 28>(28);
   const [station, filter] = useState("*");
   const [project, choose] = useState("*");
+  const [weekly, showWeekly] = useState(false);
   const [strategy, showStrategy] = useState(false);
   const [archive, showAll] = useState(false);
   function reset() {
@@ -453,27 +456,60 @@ export function Analytics({
       .then(async (response) => {
         if (!response.ok) throw Error();
         const { report } = await response.json();
-        if (!controller.signal.aborted) set({ revision: fb.revision, report });
+        if (!controller.signal.aborted) set({ pageId, revision: fb.revision, report });
       })
       .catch(() => {
-        if (!controller.signal.aborted) fail(true);
+        if (!controller.signal.aborted) {
+          set(null);
+          fail(true);
+        }
       });
     return () => controller.abort();
   }, [pageId, fb.revision, retry]);
+  const current = saved?.pageId === pageId && saved?.revision === fb.revision;
+  const report = current ? saved.report : null;
+  const tabs = (
+    <div className="an-period st-toggle" role="group" aria-label="Analytics view">
+      <button aria-pressed={!weekly && !strategy} onClick={() => {
+        showWeekly(false);
+        showStrategy(false);
+      }}>Performance</button>
+      {report && <button aria-pressed={!weekly && strategy} onClick={() => {
+        showWeekly(false);
+        showStrategy(true);
+      }}>Content strategy</button>}
+      <button aria-pressed={weekly} onClick={() => showWeekly(true)}>Weekly report</button>
+    </div>
+  );
+  if (weekly) return (
+    <div className="an">
+      {tabs}
+      {pageId && failed && <div className="an-note" role="alert">
+        Saved analytics could not be read.
+        <button onClick={() => load(v => v + 1)}>Try again</button>
+      </div>}
+      {pageId && !failed && !current
+        ? <p role="status">Loading saved analytics…</p>
+        : <WeeklyReport desk={desk} now={now} report={report}
+            station={station} project={project} filter={filter} choose={choose} />}
+    </div>
+  );
   if (!pageId)
     return (
+      <div className="an">
+      {tabs}
       <section className="panel an-empty">
         <ChartColumn size={32} />
         <h2>Facebook analytics</h2>
         <p>Connect the Samiti Page to start a report.</p>
         <button onClick={accounts}>Open social accounts</button>
       </section>
+      </div>
     );
   const canSync =
     desk.me.role === "Admin" &&
     window.location.hostname === "127.0.0.1" &&
     window.location.protocol === "http:";
-  const report = saved?.revision === fb.revision ? saved.report : null;
   const key = days === 7 ? "week" : "days_28";
   const stats = report?.[key];
   const data = report
@@ -566,20 +602,7 @@ export function Analytics({
           )}
         </div>
       </div>
-      {report && (
-        <div
-          className="an-period st-toggle"
-          role="group"
-          aria-label="Analytics view"
-        >
-          <button aria-pressed={!strategy} onClick={() => showStrategy(false)}>
-            Performance
-          </button>
-          <button aria-pressed={strategy} onClick={() => showStrategy(true)}>
-            Content strategy
-          </button>
-        </div>
-      )}
+      {tabs}
       {(!fb.ready ||
         fb.status !== "Verified" ||
         fb.insights_grant !== true) && (
@@ -597,7 +620,7 @@ export function Analytics({
           Could not load analytics. Refresh the workspace or{" "}
           <button onClick={() => load((v) => v + 1)}>Try again</button>
         </div>
-      ) : saved?.revision !== fb.revision ? (
+      ) : !current ? (
         <p role="status">Loading saved analytics…</p>
       ) : !report || !data || !stats ? (
         <section className="panel an-empty">

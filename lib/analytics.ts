@@ -83,11 +83,10 @@ function topic(text: string) {
   return "Other";
 }
 
-export function attribution(
-  post: Pick<FacebookPost, "id" | "text" | "link">,
+export function linkedPosts(
+  post: Pick<FacebookPost, "id" | "link">,
   page: string,
   items: Item[],
-  stations: Station[],
 ) {
   const code = post.id.split("_").pop();
   const canonical = "https://www.facebook.com/" + page + "/posts/" + code;
@@ -100,13 +99,22 @@ export function attribution(
       i.facebook_post_id === page + "_" + code ||
       (i.facebook_post_id === code && i.permalink === canonical),
   );
-  const linked = byId.length
+  return byId.length
     ? byId
     : candidates.filter(
         (i) =>
           !i.facebook_post_id &&
           (i.permalink === post.link || i.permalink === canonical),
       );
+}
+
+export function attribution(
+  post: Pick<FacebookPost, "id" | "text" | "link">,
+  page: string,
+  items: Item[],
+  stations: Station[],
+) {
+  const linked = linkedPosts(post, page, items);
   if (linked.length) {
     const keys = new Set(linked.map((i) => i.station));
     if (keys.size === 1) return { keys: [linked[0].station], basis: "Hub" };
@@ -336,7 +344,7 @@ export function growth(report: AnalyticsSnapshot, days: 7 | 28) {
 }
 
 // Guard spreadsheet formulas even behind whitespace or control characters.
-function cell(value: unknown) {
+export function cell(value: unknown) {
   let s = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ");
   if (/^[\s\p{Cf}]*[=+@\-＝＋＠－]/u.test(s)) s = "'" + s;
   return '"' + s.replaceAll('"', '""') + '"';
