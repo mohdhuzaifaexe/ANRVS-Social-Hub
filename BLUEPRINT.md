@@ -2,13 +2,26 @@
 
 **Decision** — One full-stack Next.js application for the Samiti. Keep the dashboard in English. Offer Hindi and Hinglish content, with English variants on request. Start each morning by deciding which railway issue deserves a follow-up, which comment needs an answer and what evidence the team can share.
 
-## What the pilot does today
+## Current local application (ANRVS-038 review of 036)
 
-The overview suggests a station with no posts first, then the station with the oldest last post edit. Replies do not affect this rotation. Members can pick a different station, draft a post for one channel, paste a comment for a Hindi template, review content with another person and record a manually shared link. Counts reflect stored work. All four roles share one organization.
+The original pilot supported manual sharing. The local application at `223322d` also supports Facebook Page reads, approved replies and posts, and explicitly confirmed schedules. A calendar plan alone cannot publish. Regular startup can run the scheduler for previously confirmed posts. Use `.\START.cmd --preview` for local review. It keeps Facebook requests and the local scheduler off, but database edits still persist and other workers are unaffected.
 
-The Next.js App Router serves the interface and a Node.js Route Handler at /api/hub. GET reads the workspace. POST handles login, join, logout, invite, create, edit, submit, return, approve and shared. Zod validates inputs. PostgreSQL via pg stores members, sessions, invites, items and events. Review actions lock the row and check its revision inside a transaction. Activity is saved with the change. There is no Django process or social API access in this pilot.
+The Next.js App Router serves the dashboard. The Node.js handler at `app/api/hub/route.ts` checks access and validates input with Zod. PostgreSQL stores the shared workspace, media, station history and delivery records. Review changes use revision checks. Admin, Reviewer, Creator and Viewer share one organization. Authors cannot approve their own work. The separate Railway Tracker exchanges data by CSV.
 
-## Next release • Station and campaign management
+### Original tickets compared with the current implementation
+
+| Ticket | Available locally | Remaining work or limit |
+| --- | --- | --- |
+| HUB-01 | The station directory uses stable keys. Calendar plans can reference a campaign and an assignee through `post_plans`. Overview includes station suggestions and follow-ups. | Combine the four Today queues (039). Link campaigns to multiple stations, station topics and comments (040). A plan assignee is separate from a designated reviewer (041). |
+| HUB-02 | Station revisions can record an issuer, page, excerpt, claim type and independent review. | A checked document only supports its specific claim. Review older answers when new evidence arrives (043). |
+| HUB-03 | Issues support an owner, dated reminders, status history, correction links and resolution proof. | A closed issue without a proof link is excluded from the weekly count of resolutions with proof. |
+| HUB-04 | Comments support assignment, private author checks, team moderation, contact masking, repeat warnings and Hindi suggestions. | Escalation and reusable team templates remain separate work (042). A missing author ID leaves identity unknown. |
+| HUB-05 | Calendar plans, platform drafts, image crops, usage checks and approval history are available. | Instagram and X have optional read-only connections. Sharing on these platforms is manual. Demo results do not establish live access. |
+| HUB-06 | Local session controls, offline restore checks, retention estimates and client-side paging exist. | Server-side paging (045), release checks (046) and any decision about hosted access are separate. A retention preview never deletes data. |
+
+The four checks for the 036 baseline are in [README](README.md#anrvs-038-local-baseline). The 037 restore drill did not change application code.
+
+## Proposed Today queues and campaign links
 
 Add a **Today** view with four queues, ordered by urgency.
 
@@ -32,22 +45,11 @@ Keep Tanda–Basti and Tanda–Akbarpur–Katehari as separate campaigns. Allow 
 
 **Example** — Someone asks when trains will start at Tanda. Link the comment to the passenger service campaign. Present the latest reviewed document with its date. If it discusses only a survey, propose a reply explaining what a survey means and leave the service date unspecified. Assign a follow-up to a named member. When a new notice arrives, flag the old reply for review.
 
-### Implementation tickets in order
-
-| Ticket | Work | Acceptance check |
-| --- | --- | --- |
-| HUB-01 | Add versioned migrations, stations, campaigns, campaign_stations and a nullable campaign ID on items | Backfill six station names with no lost drafts. Confirm one multi-station issue appears once in Today |
-| HUB-02 | Add evidence records with issuer, URL, document date, page, exact excerpt, reviewer and checked date | A media story or field observation cannot count as an official order. A survey cannot imply sanction, construction or service launch |
-| HUB-03 | Add issue owner, due date, status history, reminder and resolution evidence | Overdue follow-ups appear first in IST. A resolution retains the complaint and supporting record |
-| HUB-04 | Add comment assignments, privacy masking, duplicate detection, escalation and saved reply templates | Two members cannot claim the same unassigned comment simultaneously. Hide phone numbers and PNRs before storage or AI use |
-| HUB-05 | Add a calendar, channel variants, media permissions, preview and edit history | One brief yields three independently approved variants. Changes invalidate the affected approval. A calendar entry alone sends nothing |
-| HUB-06 | Prepare hosted team access | Validate sign-in throttling, access removal, password recovery, invite revocation, cookie settings, backup restoration, data retention and pagination before remote use |
-
 **Evidence model** — Store claim type separately from verification status. A petition, field report, survey, sanctioned project, tender, work order and operating notice answer different questions. Show document date and verification date separately. A human should review conflicts, missing dates and obsolete sources. Keep corrections linked to the original posts.
 
-## Platform integration and selective automation
+## Platform controls and future options
 
-Begin with one authorized Facebook Page. Add Instagram and X independently. Use an account capability table to enable only granted actions by account. Start by importing permitted comments in a test environment. Add publishing after the team verifies the account identity, scopes, revocation and error handling. Keep the existing manual workflow if access is unavailable.
+Facebook works with one authorized Page. Instagram and X reads are optional and disabled by default. Live account verification requires a separate decision for each platform. The following table describes editorial goals, including safeguards to evaluate before enabling more automation.
 
 | Task | Default behavior | Control |
 | --- | --- | --- |
@@ -58,17 +60,19 @@ Begin with one authorized Facebook Page. Add Instagram and X independently. Use 
 | AI reply bots | Disabled | Check each platform policy and obtain required approvals before considering activation |
 | Analytics | Import available per-platform metrics and show last sync | Missing metrics remain unknown. Never add overlapping audiences as unique people |
 
-**Technical choices** — Keep server logic in Next.js route handlers and TypeScript modules. Use signed webhook verification and a unique event ID before processing. Encrypt social tokens separately from ordinary database access. Use private S3-compatible storage and short-lived links for documents and media. Use a scheduled authenticated call to a bounded Next.js job handler backed by a PostgreSQL jobs table. Claim jobs atomically, use a per-account revision key, record platform receipts and reconcile uncertain sends before retrying.
+**Delivery today** — The local Facebook worker in `scripts/scheduler.mjs` uses stored approvals and delivery state. Unconfirmed sends require reconciliation. Webhooks, hosted job handlers and private object storage are future options, outside this local baseline.
 
-**AI plan** — Begin with a server-side provider adapter and a strict monthly cost limit. Send only redacted text and reviewer-approved evidence. Treat public comments as untrusted text. Return a suggested reply, references, unanswered questions and escalation reason. The model cannot call publishing tools. Compare the suggestions against the existing templates using a small reviewed set of Hindi and Hinglish questions before launch.
+**Hindi replies** — Templates work without a model. Optional local model assistance has usage limits and requires separate configuration and evaluation. Suggested text goes into a draft for human review. The assistant cannot publish.
 
-**Railway tracker** — Later add a read-only CSV or API import from the ANRVS tracker. Match station, external issue ID, date and source URL. Preview possible duplicates and corrections, require confirmation, and retain provenance. Keep operational credentials separate.
+**Railway Tracker** — Stations supports CSV preview, duplicate and conflict checks, selected imports, revision history and eligible batch rollback. Compare the accepted columns with a sanitized real export before relying on the format (044). Imported references start unchecked.
 
-## Measures of success
+## Weekly reporting in Analytics
 
-Track unanswered comments over 24 hours, median time to first reviewed reply, follow-ups overdue, official updates with evidence, corrections and issues resolved with proof. Show a weekly report per station. Keep social reach separate from outcomes such as a railway response or a verified improvement.
+Choose a week, station and project. The default is the last complete Monday to Sunday in IST. Post counts are lifetime metrics for posts published in that week. Reply status reflects the current saved inbox for comments received in the week. Only confirmed direct Hub sends contribute to the reply-time median. Coverage warnings explain gaps. A multi-station post counts once overall.
+
+The evidence section separates reminders, checked official updates, corrections, railway responses and resolved issues with proof. Public engagement cannot establish railway action.
 
 ## Policy references for implementation
 
-- [X automation rules](https://help.x.com/en/rules-and-policies/x-automation) require prior explicit written approval for AI-powered automated reply bots. The pilot only prepares text for a human.
+- [X automation rules](https://help.x.com/en/rules-and-policies/x-automation) require prior explicit written approval for AI-powered automated reply bots. The X editor prepares text for manual sharing.
 - [Instagram comment management](https://developers.facebook.com/docs/business-sdk/common-scenarios/instagram-management) and [webhooks](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-instagram) describe integration options. Verify the selected login flow and permissions during implementation.

@@ -600,3 +600,16 @@ Use `.\START.cmd --preview` on a working 035 installation after closing the regu
 - **Analytics → Weekly report** shows a dash and exports blank values if no thread covers the week, including when the 50-comment limit leaves only newer comments. Check coverage warnings before interpreting totals.
 - **Team → Retention preview** also checks general image references in station proof and item text using filenames and image IDs. This estimate never deletes files.
 - **Offline restore** compares row counts for installed Instagram and X connections, reply assistance usage, Tracker links and batches, and station proof. New backups use a version 2 manifest. Legacy backups verify the original counts and display a notice about the narrower comparison.
+
+## ANRVS-038 Local baseline
+
+This documentation review uses the ANRVS-036 source at `223322d`. ANRVS-037 was an offline restore drill with no code commit. See [BLUEPRINT.md](BLUEPRINT.md) for the original tickets, current features and open work. No application, schema, dependency or setup changes are required for 038.
+
+| Check | Expected behavior on 036 | Where to verify |
+| --- | --- | --- |
+| Preview | Live Facebook controls are off, the API rejects live actions and this launcher starts no scheduler. Local edits still save. | `scripts/local.mjs`, `app/api/hub/route.ts`, Social accounts and Comments |
+| Own comments | Hide as mine removes the comment from the team inbox and pauses its unsent reply. Text survives. Restore leaves an ordinary approval withdrawn. Unconfirmed delivery stays locked. Checked by me is private. | `lib/facebook.ts`, `tests/workflow.test.mjs` |
+| Weekly report | A week with no available comment coverage shows a dash and exports blank cells, even when a capped thread contains only newer comments. A measured zero stays zero. | `lib/weekly.ts`, `tests/weekly.test.mjs` |
+| Backup | A new manifest has version 2 and compares counts for the installed optional tables. Version 1 has narrower coverage. | `scripts/backup.mjs`, `tests/backup.test.mjs` |
+
+Use disposable data for checks that change records. Regular startup may run previously authorized schedules. Preview does not stop any other running worker.
