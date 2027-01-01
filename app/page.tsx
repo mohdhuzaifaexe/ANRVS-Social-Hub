@@ -779,6 +779,11 @@ export default function Home() {
               </button>
             )}
         </header>
+        {desk.hosted && (
+          <p className="preview-notice" role="status">
+            Hosted workspace · Changes save to Neon · Facebook and automatic publishing are off
+          </p>
+        )}
         {desk.preview && (
           <p className="preview-notice" role="status">
             Local preview · Facebook requests and scheduler off · Local changes still save
@@ -1098,6 +1103,7 @@ export default function Home() {
             key={openDue}
             today={indiaDay(now)}
             showDue={!!openDue}
+            showImport={destination?.kind === "tracker"}
             initialRecord={destination?.kind === "station" ? destination : undefined}
             desk={desk}
             busy={busy}
@@ -1130,7 +1136,7 @@ export default function Home() {
           </section>
         )}
         <p className="foot">
-          <Link2 /> Only confirmed Facebook schedules publish automatically · All times in IST.
+          <Link2 /> {desk.hosted || desk.preview ? "Manual sharing only" : "Only confirmed Facebook schedules publish automatically"} · All times in IST.
         </p>
       </main>
       {planner && (

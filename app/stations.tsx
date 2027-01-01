@@ -44,6 +44,7 @@ import {
 type Props = {
   today: string;
   showDue: boolean;
+  showImport: boolean;
   initialRecord?: { station: string; topic?: string };
   desk: Desk;
   busy: boolean;
@@ -120,6 +121,7 @@ export function Stations({
   desk,
   today,
   showDue,
+  showImport,
   initialRecord,
   busy,
   save,
@@ -399,7 +401,7 @@ export function Stations({
         )}
       </section>
       {admin && (
-        <TrackerImport busy={busy} code={directory.find(s => s.station === "Tanda")?.code ?? current.code}
+        <TrackerImport initialOpen={showImport} busy={busy} code={directory.find(s => s.station === "Tanda")?.code ?? current.code}
           refresh={() => save()} />
       )}
       <section className="panel directory">

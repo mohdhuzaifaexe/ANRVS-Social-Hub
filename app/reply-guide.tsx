@@ -318,7 +318,7 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
       </div>
       {caption === undefined && desk.me.role !== "Viewer" && (
         <ReplyAssist
-          key={JSON.stringify([station, platform, style, body, post, desk.replyAssistance, desk.log.map(r => [r.topic, r.revision])])}
+          key={JSON.stringify([station, platform, style, draft.incoming, draft.facebook_comment, body, post, desk.replyAssistance, desk.log.map(r => [r.topic, r.revision])])}
           draft={draft}
           apply={apply}
           style={replyStyles[style]}

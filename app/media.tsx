@@ -216,6 +216,7 @@ function FileForm({
   busy: boolean;
   onSave: (data: Record<string, unknown>) => void;
 }) {
+  const limit = desk.hosted ? 4 : 10;
   const [file, setFile] = useState(initial);
   const [preview, setPreview] = useState("");
   const [warning, warn] = useState("");
@@ -223,7 +224,7 @@ function FileForm({
   const valid =
     !!file &&
     file.size > 0 &&
-    file.size <= 10 * 1024 * 1024 &&
+    file.size <= limit * 1024 * 1024 &&
     ["image/jpeg", "image/png", "image/webp"].includes(file.type);
   useEffect(() => {
     if (!file || !valid) {
@@ -287,11 +288,11 @@ function FileForm({
             {file
               ? file.name + " · " + size(file.size)
               : "Drop an image here or browse"}
-            <small>JPG, PNG or WebP · Up to 10 MB and 32 MP</small>
+            <small>JPG, PNG or WebP · Up to {limit} MiB and 32 MP</small>
           </button>
           {(warning || (file && !valid)) && (
             <p role="alert">
-              {warning || "Choose a valid JPEG, PNG or WebP image up to 10 MB."}
+              {warning || "Choose a valid JPEG, PNG or WebP image up to " + limit + " MiB."}
             </p>
           )}
         </>

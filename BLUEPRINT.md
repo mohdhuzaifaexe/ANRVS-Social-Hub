@@ -5,17 +5,18 @@
 ## Local release and optional team access
 
 The local release includes campaign links, reviewer assignments, reusable Hindi replies,
-source revision reviews, correction drafts and server-side media pages. Real Railway
-Tracker mapping (044) still needs an anonymised export from the separate Tracker.
+source revision reviews, correction drafts and server-side media pages. Railway Tracker
+column matching is available in Batch 1. Verification against a real export (044)
+still needs an anonymised sample.
 
-### 050 / Hosting decision pending
+### 050 / Hosted rehearsal configuration
 
 Keep the Windows instance on loopback. Before provisioning, record the owner, number
 of members, monthly spending cap, permitted data location, retention period, acceptable
 downtime and maximum data loss. Assign a backup custodian and test a separate restore
 with the matching keys stored separately. Plan HTTPS, private PostgreSQL, authenticated
 media access and server-only secrets. Keep local setup, recovery files and backup
-commands off the web interface. No provider or budget has been selected.
+commands off the web interface. The [hosted rehearsal](HOSTING.md) targets a Vercel-provided domain and a fresh Neon workspace. Gemini suggestions require a separate opt-in. No production migration is included.
 
 ### 051 / Rehearsal on an isolated copy
 

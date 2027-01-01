@@ -1,5 +1,6 @@
 // Server-only CSV adapter. No Tracker credentials, remote access or social actions.
 import { createHash, randomUUID } from "node:crypto";
+import { headers as header, tokenize } from "./tracker-csv.mjs";
 import { isIP } from "node:net";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -13,7 +14,6 @@ export class TrackerError extends Error {
   }
 }
 const system = "ANRVS Railway Tracker";
-const header = "external_id,station_code,record_type,title,document_date,source_url,updated_at";
 const conflict = () =>
   new TrackerError("The preview changed. Preview the CSV again before importing.", 409);
 type Station = { station: string; code: string; name: string };
@@ -71,41 +71,12 @@ export type Batch = {
 
 function parse(csv: string) {
   if (Buffer.byteLength(csv) > 24576) throw new TrackerError("Choose a UTF-8 CSV up to 24 KiB.");
-  const text = csv.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  if (/[\u0000\uFFFD]/u.test(text)) throw new TrackerError("Check the CSV encoding. Use UTF-8.");
-  const lines: string[][] = [];
-  let fields: string[] = [],
-    field = "",
-    quoted = false,
-    closed = false;
-  const bad = () => new TrackerError("Check the CSV quoting and the seven columns.");
-  for (let i = 0; i <= text.length; i++) {
-    const char = text[i] ?? "\n";
-    if (quoted) {
-      if (char !== '"') field += char;
-      else if (text[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else {
-        quoted = false;
-        closed = true;
-      }
-    } else if (char === "," || char === "\n") {
-      fields.push(field.trim());
-      field = "";
-      closed = false;
-      if (fields.length > 7) throw bad();
-      if (char === "\n") {
-        if (fields.length > 1 || fields[0]) lines.push(fields);
-        fields = [];
-      }
-    } else if (closed) throw bad();
-    else if (char === '"') {
-      if (field) throw bad();
-      quoted = true;
-    } else field += char;
+  let lines: string[][];
+  try {
+    lines = tokenize(csv);
+  } catch (err) {
+    throw new TrackerError(err instanceof Error ? err.message : "Check the CSV.");
   }
-  if (quoted) throw bad();
   const names = lines.shift() ?? [];
   const columns = header.split(",").map((name) => names.indexOf(name));
   if (names.length !== 7 || columns.includes(-1))

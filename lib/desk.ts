@@ -227,8 +227,9 @@ export type Desk = {
   sourceReady?: boolean;
   sourceDecisions?: import("./source-review").SourceDecision[];
   proofReady?: boolean;
+  hosted?: boolean;
   preview?: boolean;
-  replyAssistance?: "off" | "sample" | "ollama";
+  replyAssistance?: "off" | "sample" | "ollama" | "gemini";
   unreadComments: number;
   schedules: {id:number; item:number; status:string; note:string; actor:string; due:string}[];
   facebook: {

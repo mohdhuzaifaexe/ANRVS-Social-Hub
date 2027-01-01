@@ -18,6 +18,7 @@ export function ReplyAssist({ draft, style, mode, busy, blocked, apply }: Props)
   const [notice, setNotice] = useState("");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  const gemini = mode === "gemini";
   const sample = mode === "sample",
     off = mode === "off";
   const { station, platform, incoming, facebook_comment, body } = draft;
@@ -52,7 +53,11 @@ export function ReplyAssist({ draft, style, mode, busy, blocked, apply }: Props)
       }
       setReply(data.result);
       if (!sample)
-        setNotice("Requests left this month at the time of reservation: " + data.remaining);
+        setNotice(
+          (gemini
+            ? "Team requests left today (IST) at reservation: "
+            : "Requests left this month at the time of reservation: ") + data.remaining,
+        );
     } catch {
       if (!controller.signal.aborted)
         setNotice("Assistance unavailable. Use a Hindi template above.");
@@ -65,20 +70,30 @@ export function ReplyAssist({ draft, style, mode, busy, blocked, apply }: Props)
     <section className="reply-assist" aria-label="AI reply assistance">
       <div className="idea-top">
         <strong>AI reply assistance</strong>
-        <small>{off ? "Off" : sample ? "Offline demo" : "Local Ollama"}</small>
+        <small>
+          {off ? "Off" : sample ? "Offline demo" : gemini ? "Google Gemini" : "Local Ollama"}
+        </small>
       </div>
       <small>
         {off
-          ? "A provider and monthly limit must be configured first. The three Hindi templates remain available."
+          ? "A provider and usage limit must be configured first. The three Hindi templates remain available."
           : review
             ? "Check the station and use one complete, non-sensitive comment of 4–1,200 characters."
             : sample
               ? "Preview a Hindi reply using local rules and station records. No model is called."
-              : "Only the station and topic codes, question type, evidence category and style go to the local model. Each request counts toward the monthly limit, even if it fails."}
+              : gemini
+                ? "Google receives the topic, style, question type and evidence category. Your comment, station and documents stay in the workspace. Each attempt counts against the daily team limit."
+                : "Only the station and topic codes, question type, evidence category and style go to the local model. Each request counts toward the monthly limit, even if it fails."}
       </small>
       {!off && !review && (
         <button className="text" type="button" disabled={pending || busy} onClick={ask}>
-          {pending ? "Checking…" : sample ? "Preview suggestion" : "Ask local model"}
+          {pending
+            ? "Checking…"
+            : sample
+              ? "Preview suggestion"
+              : gemini
+                ? "Ask Gemini"
+                : "Ask local model"}
         </button>
       )}
       <div role="status">

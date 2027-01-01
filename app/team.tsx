@@ -291,7 +291,7 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
         </section>
       </div>
       <div className="team-stack">
-        {me.role === "Admin" && <Retention />}
+        {me.role === "Admin" && <Retention hosted={!!desk.hosted} />}
         {me.role === "Admin" && (
           <form
             className="panel"
@@ -377,7 +377,7 @@ export function Team({ desk, busy, act, code, inviteId, copy, copied }: Props) {
   );
 }
 
-function Retention() {
+function Retention({ hosted }: { hosted: boolean }) {
   const [days, setDays] = useState("");
   const [report, setReport] = useState<RetentionReport | null>(null);
   const [waiting, setWaiting] = useState(false);
@@ -428,7 +428,9 @@ function Retention() {
       )}
       <details>
         <summary>Backup and hosted access</summary>
-        <p>Keep this workspace local. Follow the offline restore drill in README.md and review the private report before considering hosting.</p>
+        {hosted ? (
+          <p>Back up the Neon database separately. Verify restores on an isolated branch before relying on them. Laptop backups do not include this workspace.</p>
+        ) : <p>Keep this workspace local. Follow the offline restore drill in README.md and review the private report before considering hosting.</p>}
       </details>
     </section>
   );

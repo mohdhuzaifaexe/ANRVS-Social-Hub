@@ -175,7 +175,9 @@ export function Accounts({
             status visible to the team.
           </p>
         )}
-        {desk.preview ? (
+        {desk.hosted ? (
+          <p>Hosted mode supports manual Facebook sharing. No Facebook account or scheduler is connected here.</p>
+        ) : desk.preview ? (
           <p>Local preview uses saved Facebook data. Connection changes and live requests are off.</p>
         ) : admin ? (
           <>
@@ -415,13 +417,13 @@ export function Accounts({
         ) : (
           <small>Only an admin can manage this connection.</small>
         )}
-        <div className="account-info">
+        {!desk.hosted && <div className="account-info">
           <ShieldCheck />
           <span>
             Admins can sync posts and selected comment threads for the team.
             Local admins can publish approved posts and replies after confirmation. Reconnecting or disconnecting cancels pending Facebook schedules. Calendar reminders stay in place.
           </span>
-        </div>
+        </div>}
       </section>
       {linked && (
         <FacebookFeed
@@ -437,7 +439,7 @@ export function Accounts({
           sync={() => save(action("facebookSync"))}
         />
       )}
-      {admin && !desk.preview && (
+      {admin && !desk.preview && !desk.hosted && (
         <section className="panel account-steps">
           <h2>Facebook setup</h2>
           <ol>

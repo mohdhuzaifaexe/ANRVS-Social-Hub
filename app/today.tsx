@@ -1,11 +1,22 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, CalendarClock, ClipboardCheck, Lightbulb, MessagesSquare } from "lucide-react";
+import {
+  TrainFront,
+  Upload,
+  CalendarDays,
+  FileSpreadsheet,
+  X,
+  ArrowRight,
+  CalendarClock,
+  ClipboardCheck,
+  Lightbulb,
+  MessagesSquare,
+} from "lucide-react";
 import type { Desk, Draft } from "../lib/desk";
 import type { Snapshot } from "../lib/inbox";
 import type { AnalyticsSnapshot } from "../lib/analytics";
 import { dayLabel } from "../lib/calendar";
-import { todayBoard, type Task, type Target } from "../lib/today";
+import { railwayQueues, todayBoard, type Task, type Target } from "../lib/today";
 
 type Open = (target: Target) => void;
 type Saved = {
@@ -140,6 +151,7 @@ export function Today({
         </h2>
         <small role="status">{scope}</small>
       </div>
+      <RailwayPanel desk={desk} day={day} open={open} />
       <div className="td-grid" key={day}>
         <Queue
           index={1}
@@ -224,6 +236,134 @@ export function Today({
           )}
         </section>
       </div>
+    </section>
+  );
+}
+
+function RailwayPanel({ desk, day, open }: { desk: Desk; day: string; open: Open }) {
+  const [station, setStation] = useState("");
+  const [view, setView] = useState<keyof ReturnType<typeof railwayQueues>>();
+  const [search, setSearch] = useState("");
+  const names = new Map(desk.directory.map((s) => [s.station, s]));
+  const key = names.has(station) ? station : "";
+  const groups = useMemo(() => railwayQueues(desk.log, day, key), [desk.log, day, key]);
+  const query = search.trim().normalize("NFC").toLowerCase();
+  const shown = (view ? groups[view] : []).filter((r) => {
+    const s = names.get(r.station);
+    return [r.title, r.external, s?.name, s?.code, s?.hindi].some((value) =>
+      value?.normalize("NFC").toLowerCase().includes(query),
+    );
+  });
+  return (
+    <section className="td-rail td-card" aria-label="Railway records">
+      <div className="td-rail-head">
+        <h3>
+          <TrainFront aria-hidden /> Railway records
+        </h3>
+        <select
+          aria-label="Filter railway records by station"
+          value={key}
+          onChange={(e) => {
+            setStation(e.target.value);
+            setSearch("");
+          }}
+        >
+          <option value="">All stations</option>
+          {desk.directory.map((s) => (
+            <option key={s.station} value={s.station}>
+              {s.name} · {s.code}
+            </option>
+          ))}
+        </select>
+        {desk.me.role === "Admin" && (
+          <button className="text" onClick={() => open({ kind: "tracker" })}>
+            <Upload aria-hidden /> Import CSV
+          </button>
+        )}
+      </div>
+      <div className="td-rail-counts">
+        {(Object.keys(groups) as (keyof typeof groups)[]).map((label, i) => {
+          const Icon = [CalendarClock, CalendarDays, ClipboardCheck, FileSpreadsheet][i];
+          return (
+            <button
+              key={label}
+              aria-expanded={view === label}
+              onClick={() => {
+                setView(view === label ? undefined : label);
+                setSearch("");
+              }}
+            >
+              <Icon size={17} aria-hidden />
+              <span>{label}</span>
+              <b>{groups[label].length}</b>
+            </button>
+          );
+        })}
+      </div>
+      {view && (
+        <div className="td-rail-detail">
+          <div className="td-rail-head">
+            <strong>
+              {view} · {shown.length}
+            </strong>
+            <input
+              type="search"
+              value={search}
+              aria-label="Find railway record"
+              placeholder="Title, station or Tracker ID"
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <button
+              className="text"
+              aria-label="Close railway list"
+              onClick={() => setView(undefined)}
+            >
+              <X aria-hidden />
+            </button>
+          </div>
+          {view === "From Tracker" && (
+            <small>
+              Imported records include later edits. Check the original document before using it as
+              evidence.
+            </small>
+          )}
+          <div className="td-rail-list" key={JSON.stringify([view, key, search])}>
+            {!shown.length && (
+              <p className="td-empty" role="status">
+                {query
+                  ? "No matches. Try a different title, station or ID."
+                  : "No records in this group."}
+              </p>
+            )}
+            {shown.map((r) => (
+              <button
+                className="td-task"
+                key={r.topic}
+                onClick={() => open({ kind: "station", station: r.station, topic: r.topic })}
+              >
+                <span>
+                  <strong>{r.title}</strong>
+                  <small>
+                    {[
+                      names.get(r.station)?.name ?? r.station,
+                      r.external && "ID " + r.external,
+                      r.status,
+                      r.due &&
+                        (r.due < day ? "Overdue since " : r.due === day ? "Due today · " : "Due ") +
+                          dayLabel(r.due),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+                <span>
+                  Record <ArrowRight size={15} />
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

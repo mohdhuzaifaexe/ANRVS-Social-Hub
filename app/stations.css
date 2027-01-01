@@ -444,3 +444,20 @@
   background: var(--paper);
   border-left: 3px solid var(--green);
 }
+
+.tracker-import { scroll-margin-top: 16px; overflow-wrap: anywhere; }
+.tr-mapping { padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.tr-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%,210px),1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.tr-columns label { min-width: 0; font-size: 14px; }
+.tr-columns select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.tr-mapping button { margin-top: 10px; }
+.tr-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.tr-filters input { min-width: 0; flex: 1 1 220px; }
+.tr-filters select { width: auto; max-width: 100%; }
+.tracker-import .tracker-row > div { min-width: 0; }
+.tracker-import .tracker-batch { min-width: 0; overflow-wrap: anywhere; }

@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { z } from "zod";
 import type { PoolClient } from "pg";
+import { hosted } from "./hosting.mjs";
 import { digest } from "./password.mjs";
 import type { Media, Member } from "./desk";
 
@@ -28,7 +29,8 @@ const metadata = z.object({
   caption: z.string().trim().max(500),
   alt: z.string().trim().min(1, "Add an image description.").max(500),
 });
-const maxBytes = 10 * 1024 * 1024;
+const limit = hosted() ? 4 : 10;
+const maxBytes = limit * 1024 * 1024;
 const duplicate =
   "This image is already in the library. Select the existing image instead.";
 
@@ -73,7 +75,7 @@ async function encode(input: Buffer, mime: string) {
     const { data, info } = await output.toBuffer({ resolveWithObject: true });
     if (data.length > maxBytes)
       throw new MediaError(
-        "The processed image exceeds 10 MB. Reduce the dimensions first.",
+        "The processed image exceeds " + limit + " MiB. Reduce the dimensions first.",
         413,
       );
     const thumbnail = await sharp(data)
@@ -122,13 +124,13 @@ export async function upload(c: PoolClient, req: NextRequest, me: Member) {
   if (me.role === "Viewer") throw new MediaError("Read-only access.", 403);
   const size = Number(req.headers.get("content-length"));
   if (!Number.isSafeInteger(size) || size <= 0 || size > maxBytes + 65536)
-    throw new MediaError("Select one image up to 10 MB.", 413);
+    throw new MediaError("Select one image up to " + limit + " MiB.", 413);
   const form = await req.formData().catch(() => null);
   if (!form || form.getAll("image").length !== 1)
     throw new MediaError("Choose a single image.");
   const file = form.get("image");
   if (!file || typeof file === "string" || !file.size || file.size > maxBytes)
-    throw new MediaError("Select one image up to 10 MB.", 413);
+    throw new MediaError("Select one image up to " + limit + " MiB.", 413);
   const f = metadata.parse({
     station: form.get("station") || null,
     caption: form.get("caption") ?? "",
@@ -335,7 +337,7 @@ async function cropCopy(
         : cropped.png({ compressionLevel: 9 })
   ).toBuffer();
   if (data.length > maxBytes)
-    throw new MediaError("Cropped photo exceeds 10 MiB.", 413);
+    throw new MediaError("Cropped photo exceeds " + limit + " MiB.", 413);
   const thumb = await sharp(data)
     .resize({
       width: 480,

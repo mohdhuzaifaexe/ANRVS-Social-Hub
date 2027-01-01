@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classify, tracker } from "../lib/tracker.ts";
+import { readExport, projectExport, mappingProblem } from "../lib/tracker-csv.mjs";
 
 const header = "external_id,station_code,record_type,title,document_date,source_url,updated_at";
 const today = "2026-12-31";
@@ -150,4 +151,68 @@ test("preview cannot write or take a client-supplied database, station key or co
   }
   for (const role of ["Creator", "Viewer", "Reviewer"])
     await assert.rejects(tracker(null, { role }, input, today), { status: 403 });
+});
+
+test("mapping projects only seven fields and keeps quoted Hindi, times and string IDs", () => {
+  const text =
+    '\uFEFFstaff_notes,Record ID,Station__Code,Record Type,Title,Document Date,Source Link,Last Updated\r\n"SECRET,\nPRIVATE",0008,TD,Issue,"टांडा, ""रोशनी""",,,' +
+    updated;
+  const parsed = readExport(text);
+  const csv = projectExport(parsed);
+  assert.doesNotMatch(csv, /SECRET|PRIVATE|staff_notes/);
+  const [r] = classify(csv, stations, [], today);
+  assert.equal(r.id, "0008");
+  assert.equal(r.title, 'टांडा, "रोशनी"');
+  assert.equal(r.updated, updated);
+  assert.equal(r.status, "New");
+  assert.throws(() => classify(text, stations, [], today));
+});
+test("an ambiguous match or missing reference requires an explicit choice", () => {
+  const file = readExport(
+    "tracker_id,record_id,station_code,title,record_type,updated_at\n0007,8,TD,Issue title,Issue," +
+      updated,
+  );
+  assert.equal(file.mapping[0], -1);
+  assert.throws(() => projectExport(file));
+  file.mapping[0] = 0;
+  assert.throws(() => projectExport(file));
+  file.mapping[4] = -2;
+  file.mapping[5] = -2;
+  assert.equal(classify(projectExport(file), stations, [], today)[0].id, "0007");
+  for (const index of [-2, -1, 3, 100, 1.5]) {
+    file.mapping[0] = index;
+    assert.ok(mappingProblem(file.mapping, file.names.length));
+    assert.throws(() => projectExport(file));
+  }
+});
+test("mapping rejects report exports, duplicate headers, irregular widths and large files", () => {
+  assert.throws(() => readExport("Week start IST,Metric or topic,Value\na,b,c"), /weekly report/);
+  for (const text of [
+    header + "\n" + row() + ",extra",
+    header + "\n" + row().slice(0, row().indexOf(",")),
+    header.replace("source_url", "TITLE") + "\n" + row(),
+    header + "\n" + (row() + "\n").repeat(101),
+    header + "\n" + row({ 3: "अ".repeat(9000) }),
+    header + "\n" + row({ 3: '"open' }),
+  ])
+    assert.throws(() => readExport(text));
+});
+test("mapped rows keep server decisions for duplicates, formula text and stale corrections", async () => {
+  const csv = projectExport(
+    readExport(
+      [
+        header,
+        row(),
+        row(),
+        row({ 0: "10", 3: "=1" }),
+        row({ 0: "11", 5: "http://example.org" }),
+      ].join("\n"),
+    ),
+  );
+  assert.deepEqual(
+    classify(csv, stations, [], today).map((r) => r.status),
+    ["New", "Duplicate", "Invalid", "Invalid"],
+  );
+  const old = projectExport(readExport(header + "\n" + row({ 3: "Changed" })));
+  assert.equal(classify(old, stations, [link], today)[0].eligible, false);
 });

@@ -3,12 +3,13 @@ import { analyzeComment } from "./assistant";
 import { dayLabel, indiaDay, plusDays } from "./calendar";
 import { idea, promptFor, type Desk, type Entry, type Item } from "./desk";
 import { reviewerLabel } from "./editorial";
-import { independentlyReviewed, isClosed, latestRecords } from "./evidence";
+import { independentlyReviewed, isClosed, latestRecords, readyForReview } from "./evidence";
 import { inboxRows, type Snapshot } from "./inbox";
 import { labels } from "./moderation.mjs";
 import { themes } from "./reply-guide";
 
 export type Target =
+  | { kind: "tracker" }
   | { kind: "comment"; key: string }
   | { kind: "station"; station: string; topic?: string }
   | { kind: "review"; item: Item };
@@ -219,4 +220,38 @@ export function todayBoard(
       target: { kind: "review", item },
     }));
   return { urgent, follow, reviews, questions: questions(desk, inbox, analytics, records, today) };
+}
+
+// Local edits omit Tracker metadata. Carry only the ID from the latest import,
+// while the current revision determines the title, status and reminder.
+export function railwayQueues(log: Entry[], today: string, station: string) {
+  const imports = new Map(
+    latestRecords(log.filter((e) => e.tracker)).map((e) => [e.topic, e.tracker!]),
+  );
+  const end = plusDays(today, 7);
+  const records = latestRecords(log)
+    .filter(
+      (e) => (!station || e.station === station) && imports.get(e.topic)?.operation !== "Archive",
+    )
+    .sort(
+      (a, b) =>
+        (a.follow_up || "9999-12-31").localeCompare(b.follow_up || "9999-12-31") ||
+        b.updated.localeCompare(a.updated) ||
+        a.topic.localeCompare(b.topic),
+    )
+    .map((e) => ({
+      topic: e.topic,
+      station: e.station,
+      title: e.title,
+      status: e.status,
+      due: isClosed(e.status) ? null : e.follow_up,
+      external: imports.get(e.topic)?.id,
+      waiting: readyForReview(e) && !independentlyReviewed(e),
+    }));
+  return {
+    "Due now": records.filter((r) => r.due && r.due <= today),
+    "Next 7 days": records.filter((r) => r.due && r.due > today && r.due <= end),
+    "Awaiting review": records.filter((r) => r.waiting),
+    "From Tracker": records.filter((r) => r.external),
+  };
 }

@@ -12,7 +12,7 @@ const hook = registerHooks({
     );
   },
 });
-const { todayBoard } = await import("../lib/today.ts");
+const { todayBoard, railwayQueues } = await import("../lib/today.ts");
 hook.deregister();
 const tanda = { station: "Tanda", name: "Tanda", hindi: "टांडा", code: "TD" };
 const other = { station: "Malipur", name: "Malipur", hindi: "मालीपुर", code: "ML" };
@@ -243,4 +243,45 @@ test("an unrelated freight record never reopens a question about passenger servi
     build({ items: [{ ...item, title }], log: [{ ...reviewed, title }] }).questions.length,
     0,
   );
+});
+
+test("railway groups use the latest revision and keep only the import ID after edits", () => {
+  const imported = { ...record, tracker: { id: "0017", operation: "Import", url: "SECRET" } };
+  const changed = { ...record, revision: 2, title: "New title", follow_up: "2027-01-08" };
+  const log = [
+    changed,
+    imported,
+    { ...record, topic: "b", follow_up: now },
+    { ...record, topic: "c", follow_up: "2027-01-09" },
+    { ...record, topic: "d", station: "Malipur" },
+    { ...record, topic: "e", status: "Resolved" },
+  ];
+  const today = railwayQueues(log, now, "Tanda");
+  assert.deepEqual(
+    today["Due now"].map((r) => r.topic),
+    ["b"],
+  );
+  assert.deepEqual(
+    today["Next 7 days"].map((r) => r.topic),
+    ["a"],
+  );
+  assert.equal(today["From Tracker"].length, 1);
+  assert.equal(today["From Tracker"][0].external, "0017");
+  assert.equal(today["From Tracker"][0].title, "New title");
+  assert.doesNotMatch(JSON.stringify(today), /SECRET/);
+  assert.equal(railwayQueues(log, now, "")["Due now"].length, 2);
+  const archive = { ...imported, revision: 3, tracker: { id: "0017", operation: "Archive" } };
+  assert.equal(railwayQueues([...log, archive], now, "")["From Tracker"].length, 0);
+});
+test("the railway review count follows the current evidence, independent of reminders", () => {
+  const pending = {
+    ...reviewed,
+    revision: 2,
+    follow_up: null,
+    proof: { ...reviewed.proof, reviewer: null },
+  };
+  const result = railwayQueues([pending, reviewed], now, "");
+  assert.equal(result["Awaiting review"].length, 1);
+  assert.equal(result["Due now"].length, 0);
+  assert.equal(railwayQueues([reviewed], now, "")["Awaiting review"].length, 0);
 });

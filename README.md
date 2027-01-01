@@ -1,5 +1,13 @@
 # Railway Samiti Social Hub • v0.2
 
+## Batches 2 and 3 · Optional hosted rehearsal
+
+Follow [HOSTING.md](HOSTING.md) for the separate Neon bootstrap, Vercel production
+address, HTTPS access, optional Gemini suggestions and rollback. Hosted Facebook
+actions and scheduled publishing stay disabled. No machine data is uploaded by
+the patch. The Windows setup and loopback instructions below apply to local use.
+
+
 A local English editorial workspace for Ambedkar Nagar Railway Vikas Samiti. One Samiti, one PostgreSQL database, multiple users. Frontend and backend run inside the same Next.js app. See [BLUEPRINT.md](BLUEPRINT.md) for product decisions, upcoming features and release criteria.
 
 ## First launch on Windows
@@ -679,3 +687,27 @@ several stations counts once. Pending counts cover saved inbox comments only.
 
 See [the team access plan](BLUEPRINT.md#local-release-and-optional-team-access) for
 050–052. The local tests do not enable hosting, live reads or automated delivery.
+
+## Batch 1 · Railway records and Tracker column matching
+
+- **Overview → Railway records** shows due and overdue reminders, the following seven
+  IST dates, sources waiting for independent review and records originally imported
+  from Tracker. The station filter affects this panel only. Groups can overlap.
+  Search an expanded list by station, title or external ID and open the station record.
+  Later edits keep the Tracker link. Archived imports are excluded.
+- An admin can choose **Import CSV** here or under **Stations**. Download **CSV template**
+  for the seven standard headings. **Try sample** shows a read-only example.
+- Choose a UTF-8 comma-separated export with one row per record, 5–64 distinct headings,
+  at most 100 data rows and 24 KiB. Review the suggested columns. Match a stable
+  external ID, station code, record type (Issue, Demand or Project), title and
+  time-zone-qualified ISO update time. For each missing document date or source
+  URL explicitly select **Leave blank**. This clears that imported value on corrections.
+  Use YYYY-MM-DD dates. Keep leading zeros in the original file.
+- Extra columns stay in the browser. Remove personal details from mapped fields.
+  Preview sends just the canonical seven-column CSV to the existing Hub validator.
+  Changing a mapping resets the preview. Search and filter by status before selecting.
+  Show all selected rows before confirming. Review changed records individually.
+  Recent import batches retain the existing rollback controls.
+- This is file-based exchange. There is no live Django connection or automatic posting.
+  Confirm the actual Tracker field meanings with an anonymised export before first use.
+  Weekly Analytics exports are a different format. No new schema or dependencies.

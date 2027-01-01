@@ -1,5 +1,7 @@
+import { timingSafeEqual } from "node:crypto";
+import { allowedRequest, hosted, neonOptions } from "../../../lib/hosting.mjs";
 import { tracker, trackerReady, TrackerError } from "../../../lib/tracker";
-import { AssistError, assistRequest, config, reserve, suggest, type Plan } from "../../../lib/reply-assist";
+import { AssistError, assistRequest, config, reserve, reserveGemini, suggest, type Plan } from "../../../lib/reply-assist";
 import { prepare } from "../../../lib/reply-context";
 import { XError, xAccount } from "../../../lib/x-account";
 import { instagram } from "../../../lib/instagram-store";
@@ -60,10 +62,14 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const cache = globalThis as typeof globalThis & { samiti?: Pool };
+const cloud = hosted();
+const connection = cloud
+  ? neonOptions(process.env.DATABASE_URL, true)
+  : { connectionString: process.env.DATABASE_URL };
 const pool = (cache.samiti ??= new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 6,
-  connectionTimeoutMillis: 4000,
+  ...connection,
+  max: cloud ? 2 : 6,
+  connectionTimeoutMillis: cloud ? 12000 : 4000,
 }));
 if (!pool.listenerCount("error"))
   pool.on("error", (err: Error & { code?: string }) =>
@@ -300,6 +306,7 @@ async function current(req: NextRequest, c: PoolClient): Promise<Member> {
 async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
   let c: PoolClient | undefined;
   try {
+    if (!connection) throw new Problem("Check the Production database settings.", 503);
     if (!process.env.DATABASE_URL)
       throw new Problem(
         "Add DATABASE_URL to .env.local and run npm run setup.",
@@ -359,7 +366,7 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     console.error("Hub request failed", (e as { code?: string }).code);
     return json(
       {
-        error: "Database unavailable. Check PostgreSQL and run npm run setup.",
+        error: cloud ? "Cloud workspace unavailable. Check the database and schema." : "Database unavailable. Check PostgreSQL and run npm run setup.",
       },
       503,
     );
@@ -406,18 +413,38 @@ const clearLimit = (c: PoolClient, bucket: string) =>
   c.query("DELETE FROM auth_limits WHERE bucket=$1", [bucket]);
 
 function xRequest(req: NextRequest, c: PoolClient, me: Member, input?: Record<string, unknown>) {
-  if (!/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") || req.nextUrl.protocol !== "http:")
+  if (!cloud && (!/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") || req.nextUrl.protocol !== "http:"))
     throw new Problem("Use the local 127.0.0.1 workspace for X.", 403);
   return xAccount(c, me, digest(req.cookies.get("hub_session")?.value || ""), () => current(req,c), input);
 }
 
 function instagramRequest(req: NextRequest, c: PoolClient, me: Member, input?: Record<string, unknown>) {
-  if (!/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") || req.nextUrl.protocol !== "http:")
+  if (!cloud && (!/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") || req.nextUrl.protocol !== "http:"))
     throw new Problem("Use the local 127.0.0.1 workspace for Instagram.", 403);
   return instagram(c, me, digest(req.cookies.get("hub_session")?.value || ""), () => current(req,c), input);
 }
 
+// Optional external monitoring. This endpoint never claims a job or dispatches a post.
+function scheduleReport(req: NextRequest) {
+  const secret = process.env.CRON_SECRET || "";
+  const auth = Buffer.from(req.headers.get("authorization") || "");
+  const expected = Buffer.from("Bearer " + secret);
+  if (!cloud || secret.length < 32 || auth.length !== expected.length || !timingSafeEqual(auth, expected))
+    return json({ error: "Schedule check unavailable." }, 403);
+  return db(async (c) => {
+    await c.query("SET TRANSACTION READ ONLY");
+    const counts = await c.query(
+      "SELECT count(*) FILTER (WHERE status='Scheduled' AND due<=now())::int AS due, " +
+      "count(*) FILTER (WHERE status='Unconfirmed')::int AS unconfirmed FROM facebook_schedules",
+    );
+    return json({ ...counts.rows[0], publishing: false });
+  });
+}
+
 export async function GET(req: NextRequest) {
+  if (!allowedRequest(req.headers, req.nextUrl.protocol, false))
+    return json({ error: "Use the production workspace address or the local launcher." }, 403);
+  if (req.nextUrl.searchParams.has("scheduledCheck")) return scheduleReport(req);
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
@@ -574,8 +601,9 @@ export async function GET(req: NextRequest) {
       templates: ready && me.role !== "Viewer"
         ? (await c.query("SELECT id,topic,body,revision FROM reply_templates ORDER BY topic,id")).rows : [],
       replyAssistance: me.role !== "Viewer" ? config()?.mode ?? "off" : "off",
+      hosted: cloud,
       preview: process.env.ANRVS_PREVIEW === "1",
-      facebook: await facebookStatus(c),
+      facebook: cloud ? { ...await facebookStatus(c), ready: false, scheduler: false } : await facebookStatus(c),
       campaigns,
       mediaStats,
       media,
@@ -720,10 +748,10 @@ async function draftBatch(c: PoolClient, me: Member, input: unknown) {
 
 // Reserve before inference. A timeout or client disconnect must not refund a request.
 async function assist(req: NextRequest, raw: unknown) {
-  if (
+  if (!cloud && (
     !/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") ||
     req.nextUrl.protocol !== "http:"
-  )
+  ))
     return json({ error: "Use the local 127.0.0.1 workspace for reply assistance." }, 403);
   const settings = config();
   const input = assistRequest.safeParse(raw);
@@ -737,6 +765,8 @@ async function assist(req: NextRequest, raw: unknown) {
     const today = indiaDay(Date.now());
     state.actor = me.id;
     state.plan = await prepare(c, input.data, today);
+    if (settings.mode === "gemini")
+      state.remaining = await reserveGemini(c, settings.limit, today);
     if (settings.mode === "ollama") {
       if (!(await c.query("SELECT to_regclass('public.reply_assist_usage') AS name")).rows[0]?.name)
         throw new Problem(
@@ -768,10 +798,7 @@ async function assist(req: NextRequest, raw: unknown) {
 }
 
 export async function POST(req: NextRequest) {
-  if (
-    req.headers.get("origin") !==
-    req.nextUrl.protocol + "//" + req.headers.get("host")
-  )
+  if (!allowedRequest(req.headers, req.nextUrl.protocol, true))
     return json({ error: "Use this workspace from its own address." }, 403);
   const format = req.headers.get("content-type")?.split(";")[0];
   if (format === "multipart/form-data")
@@ -874,6 +901,7 @@ export async function POST(req: NextRequest) {
     if (action.startsWith("instagram"))
       return json(await instagramRequest(req,c,me,input));
     if (action.startsWith("facebook")) {
+      if (cloud) throw new Problem("Facebook actions and publishing are off in hosted mode.", 403);
       if (
         !/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") ||
         req.headers.get("origin") !== "http://" + req.headers.get("host")
