@@ -71,7 +71,7 @@ export function Comments({
   save,
 }: Props) {
   const fb = desk.facebook;
-  const local =
+  const local = desk.hosted ? fb.ready :
     window.location.hostname === "127.0.0.1" &&
     window.location.protocol === "http:";
   const localAdmin = local && desk.me.role === "Admin";
@@ -584,7 +584,7 @@ export function Comments({
           Up to 50 recent top-level comments per feed post.{" "}
           {desk.preview ? "Local preview uses saved comments. Facebook sync and profile linking are off." : canSync
             ? "Sync runs one post at a time. Stay on this page until it finishes."
-            : "A local admin can sync comments."}{" "}
+            : "An admin can sync comments."}{" "}
           New means newly imported since you marked this inbox as read.
         </small>
         <details className="ci-own">
@@ -605,7 +605,7 @@ export function Comments({
               Check View comment if unsure. Facebook posts and replies are
               unchanged.
             </small>
-            {canSync &&
+            {canSync && !desk.hosted &&
               (snapshot.linked ? (
                 <div className="ci-actions">
                   <strong>Personal profile linked</strong>

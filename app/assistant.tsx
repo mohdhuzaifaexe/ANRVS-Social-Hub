@@ -1,4 +1,5 @@
 "use client";
+import { CloudPanel } from "./cloud-tools";
 import { useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -98,6 +99,7 @@ export function Assistant({
   return (
     <div className="assistant-grid">
       <section className="panel idea-list">
+        {desk.hosted && canWrite && <CloudPanel />}
         <div className="idea-top">
           <h2>Today’s ideas</h2>
           <Sparkles />

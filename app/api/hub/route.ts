@@ -2,6 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { allowedRequest, hosted, neonOptions } from "../../../lib/hosting.mjs";
 import { tracker, trackerReady, TrackerError } from "../../../lib/tracker";
 import { AssistError, assistRequest, config, geminiSetupIssues, reserve, reserveGemini, suggest, type Plan } from "../../../lib/reply-assist";
+import { captionRequest, caption } from "../../../lib/reply-assist";
+import { cloudCommand, pageSettings, health, usage } from "../../../lib/cloud-social";
 import { prepare } from "../../../lib/reply-context";
 import { XError, xAccount } from "../../../lib/x-account";
 import { instagram } from "../../../lib/instagram-store";
@@ -448,6 +450,14 @@ export async function GET(req: NextRequest) {
   return db(async (c) => {
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const me = await current(req, c);
+    if (req.nextUrl.searchParams.has("cloudStatus")) {
+      if (!cloud || me.role === "Viewer") throw new Problem("Unavailable.",403);
+      const settings=config();
+      return json({
+        usage: settings?.mode==="gemini" ? await usage(c,indiaDay(Date.now()),settings.limit) : null,
+        accounts: me.role==="Admin" ? await health(c,Date.now()) : undefined,
+      });
+    }
     if (req.nextUrl.searchParams.has("xAccount")) return json(await xRequest(req,c,me));
     if (req.nextUrl.searchParams.has("instagram"))
       return json(await instagramRequest(req,c,me));
@@ -604,7 +614,7 @@ export async function GET(req: NextRequest) {
       replySetupIssues: cloud && me.role === "Admin" ? geminiSetupIssues() : undefined,
       hosted: cloud,
       preview: process.env.ANRVS_PREVIEW === "1",
-      facebook: cloud ? { ...await facebookStatus(c), ready: false, scheduler: false } : await facebookStatus(c),
+      facebook: cloud ? { ...await facebookStatus(c), ready: pageSettings().ready, setupPage: me.role==="Admin" ? pageSettings().setupPage : undefined, scheduler: false } : await facebookStatus(c),
       campaigns,
       mediaStats,
       media,
@@ -798,6 +808,41 @@ async function assist(req: NextRequest, raw: unknown) {
   });
 }
 
+async function postCaption(req:NextRequest,raw:unknown) {
+  const settings=config(), parsed=captionRequest.safeParse(raw);
+  if (!cloud || settings?.mode!=="gemini") return json({error:"Gemini is off."},403);
+  if (!parsed.success) return json({error:"Check the caption options."},400);
+  const input=parsed.data;
+  const station=async (c:PoolClient)=>{
+    const row=(await c.query("SELECT hindi,revision FROM stations WHERE station=$1",[input.station])).rows[0];
+    if (!row || !/^[\p{L}\p{M} .()-]{1,80}$/u.test(row.hindi))
+      throw new Problem("Check the station name.",409);
+    return row;
+  };
+  let actor:number|undefined, label="", revision=0, remaining=0;
+  const first=await db(async c=>{
+    const me=await current(req,c);
+    if(me.role==="Viewer") throw new Problem("Read-only access.",403);
+    actor=me.id;
+    const row=await station(c);
+    label=row.hindi;
+    revision=row.revision;
+    remaining=await reserveGemini(c,settings.limit,indiaDay(Date.now()));
+    return json({ok:true});
+  });
+  if (!first.ok) return first;
+  let text:string;
+  try { text=await caption(input,settings); }
+  catch(e) {return e instanceof AssistError?json({error:e.message},e.status):json({error:"Caption unavailable."},502);}
+  return db(async c=>{
+    const me=await current(req,c);
+    if(me.id!==actor || me.role==="Viewer") throw new Problem("Access changed.",403);
+    const row=await station(c);
+    if(row.revision!==revision || row.hindi!==label) throw new Problem("Station changed. Try again.",409);
+    return json({body:label+" · "+text,remaining});
+  });
+}
+
 export async function POST(req: NextRequest) {
   if (!allowedRequest(req.headers, req.nextUrl.protocol, true))
     return json({ error: "Use this workspace from its own address." }, 403);
@@ -811,6 +856,7 @@ export async function POST(req: NextRequest) {
   const input = await req.json().catch(() => null);
   if (!input || typeof input.action !== "string")
     return json({ error: "Invalid request." }, 400);
+  if (input.action === "captionAssist") return postCaption(req,input);
   if (input.action === "replyAssist") return assist(req, input);
   return db(async (c) => {
     const { action } = input;
@@ -902,11 +948,12 @@ export async function POST(req: NextRequest) {
     if (action.startsWith("instagram"))
       return json(await instagramRequest(req,c,me,input));
     if (action.startsWith("facebook")) {
-      if (cloud) throw new Problem("Facebook actions and publishing are off in hosted mode.", 403);
-      if (
+      const command = cloud ? cloudCommand(input,me.role) : input;
+      if (!command) throw new Problem("This Facebook action is disabled in the hosted workspace.",403);
+      if (!cloud && (
         !/^127\.0\.0\.1(?::[0-9]+)?$/.test(req.headers.get("host") ?? "") ||
         req.headers.get("origin") !== "http://" + req.headers.get("host")
-      )
+      ))
         throw new Problem(
           "Use the local 127.0.0.1 workspace for Facebook setup.",
           403,
@@ -920,6 +967,8 @@ export async function POST(req: NextRequest) {
         return json(await manageInbox(c, me, input));
       if (process.env.ANRVS_PREVIEW === "1")
         throw new Problem("Facebook and scheduling are disabled in local preview.", 403);
+      if (cloud && ["facebookSchedulePost","facebookCancelSchedule","facebookPublishPost","facebookSendReply"].includes(action))
+        throw new Problem("Manual sharing only.",403);
       if (
         action === "facebookSchedulePost" ||
         action === "facebookCancelSchedule"
@@ -933,7 +982,12 @@ export async function POST(req: NextRequest) {
         return json(
           await sendFacebookReply(c, me, input, () => current(req, c)),
         );
-      const result = await facebookAction(c, me, input);
+      const result = await facebookAction(c, me, command);
+      if (cloud) {
+        const fresh=await current(req,c);
+        if (fresh.id!==me.id || fresh.role!=="Admin") throw new Problem("Access changed.",403);
+        return json(result);
+      }
       if (
         [
           "facebookConnect",

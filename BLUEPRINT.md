@@ -16,7 +16,7 @@ of members, monthly spending cap, permitted data location, retention period, acc
 downtime and maximum data loss. Assign a backup custodian and test a separate restore
 with the matching keys stored separately. Plan HTTPS, private PostgreSQL, authenticated
 media access and server-only secrets. Keep local setup, recovery files and backup
-commands off the web interface. The [hosted rehearsal](HOSTING.md) targets a Vercel-provided domain and a fresh Neon workspace. Gemini suggestions require a separate opt-in. No production migration is included.
+commands off the web interface. The [hosted rehearsal](HOSTING.md) targets a Vercel-provided domain and a fresh Neon workspace. Gemini suggestions require a separate opt-in. Opt-in content transfer and separate read-only social access are documented in [CLOUD.md](CLOUD.md).
 
 ### 051 / Rehearsal on an isolated copy
 

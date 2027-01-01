@@ -81,7 +81,7 @@ export function guidance(plan: Plan) {
   const date = service ? "यात्री सेवा शुरू होने की तारीख" : "समय-सीमा";
   const question = timing
     ? service
-      ? "यात्री सेवा कब शुरू होगी?"
+      ? "क्या यात्री सेवा को मंज़ूरी मिली है और यह कब शुरू होगी?"
       : "इसकी समय-सीमा क्या है?"
     : facility
       ? "दिक्कत किस जगह और किस समय हुई?"
@@ -115,12 +115,12 @@ export function guidance(plan: Plan) {
     : plan.evidence === "survey"
       ? {
           detail: "सिर्फ़ सर्वे से यात्री सेवा शुरू होने की तारीख या मंज़ूरी की पुष्टि नहीं होती।",
-          check: "सर्वे से यात्री सेवा शुरू होने की तारीख तय नहीं होती।",
+          check: "सर्वे से यात्री सेवा की मंज़ूरी या तारीख तय नहीं होती।",
         }
       : timing
         ? {
-            detail: date + " की पुष्टि के लिए रेलवे की स्पष्ट सूचना ज़रूरी है।",
-            check: "आधिकारिक सूचना देखे बिना " + date + " बताना सही नहीं होगा।",
+            detail: service ? "यात्री सेवा की मंज़ूरी और शुरू होने की तारीख की पुष्टि के लिए रेलवे की स्पष्ट सूचना ज़रूरी है।" : date + " की पुष्टि के लिए रेलवे की स्पष्ट सूचना ज़रूरी है।",
+            check: service ? "रेलवे की आधिकारिक सूचना के बिना मंज़ूरी या तारीख की पुष्टि नहीं कर सकते।" : "आधिकारिक सूचना देखे बिना " + date + " बताना सही नहीं होगा।",
           }
         : {
             detail: subject + " के बारे में ताज़ा स्थिति रेलवे की सार्वजनिक सूचना से ही जाँची जा सकती है।",
@@ -338,6 +338,52 @@ export async function suggest(
   );
   if (Buffer.byteLength(body) > 4800)
     throw new AssistError("Request too large for reply assistance.");
+  return sendPlan(body,settings,guide.render,send);
+}
+
+export const captionRequest = z.strictObject({
+  action:z.literal("captionAssist"),
+  station:z.string().min(1).max(80),
+  platform:z.enum(["Facebook","Instagram","X"]),
+  topic:z.enum(["service","halt","amenities","access"]),
+  style,
+});
+export type CaptionInput = z.infer<typeof captionRequest>;
+export async function caption(input:CaptionInput, settings:Extract<Config,{mode:"gemini"}>,send:typeof fetch=fetch) {
+  const {topic,style,platform}=captionRequest.parse(input);
+  const questions={
+    service:["यात्री ट्रेन के लिए कौन सा समय सबसे उपयोगी रहेगा?", "आप किन दो स्टेशनों के बीच यात्री सेवा चाहते हैं?"],
+    halt:["किस ट्रेन के ठहराव से आपकी यात्रा आसान होगी?", "किस ट्रेन का ठहराव आपके लिए सबसे ज़रूरी है और क्यों?"],
+    amenities:["स्टेशन पर किस सुविधा की सबसे ज़्यादा ज़रूरत है?", "पानी, बैठने की जगह और रोशनी में पहले क्या सुधरना चाहिए?"],
+    access:["स्टेशन तक पहुँचने में सबसे बड़ी परेशानी क्या है?", "बुज़ुर्ग और दिव्यांग यात्रियों के लिए कौन सा सुधार सबसे उपयोगी होगा?"]
+  };
+  const fields={
+    focus:["priority","detail"],
+    opening:style==="Short" ? ["none"] : style==="Professional"? ["formal"]:["public","journey"],
+    ending:platform==="X" || style==="Short"?["none"]:["privacy","feedback"]
+  };
+  const body=JSON.stringify({
+    contents:[{role:"user",parts:[{text:"Choose only the allowed codes for a Hindi railway post. Prefer detail and journey for experiences, priority and public for polls, formal for professional posts, privacy for access. "+JSON.stringify({topic,style,platform})}]}],
+    generationConfig:{responseMimeType:"application/json",responseJsonSchema:{
+      type:"object",additionalProperties:false,required:Object.keys(fields),
+      properties:Object.fromEntries(Object.entries(fields).map(([key,values])=>[key,{type:"string",enum:values}]))
+    },maxOutputTokens:512,temperature:0}
+  });
+  return sendPlan(body,settings,raw=>{
+    const parsed=z.strictObject({focus:z.string(),opening:z.string(),ending:z.string()}).safeParse(raw);
+    if (!parsed.success || Object.entries(parsed.data).some(([k,v])=>!fields[k as keyof typeof fields].includes(v)))
+      throw new AssistError("Unverified caption blocked.",502);
+    const {focus,opening,ending}=parsed.data;
+    return [
+      opening==="formal"?"यात्रियों से सुझाव आमंत्रित हैं।":opening==="public"?"आपकी राय जानना चाहते हैं।":opening==="journey"?"अपनी यात्रा के अनुभव से बताइए।":"",
+      questions[topic][focus==="priority"?0:1],
+      ending==="privacy"?"कृपया निजी जानकारी साझा न करें।":ending==="feedback"?"अपना सुझाव कमेंट में लिखें।":""
+    ].filter(Boolean).join(" ");
+  },send);
+}
+
+async function sendPlan<T>(body:string,settings:Exclude<Config,{mode:"sample"}>,render:(raw:unknown)=>T,send:typeof fetch):Promise<T> {
+  const remote=settings.mode==="gemini";
   const signal = AbortSignal.timeout(15000);
   try {
     const url = remote
@@ -395,7 +441,7 @@ export async function suggest(
         parts[0].text.length > 1000
       )
         throw Error();
-      return guide.render(JSON.parse(parts[0].text));
+      return render(JSON.parse(parts[0].text));
     }
     if (
       result.done !== true ||
@@ -407,7 +453,7 @@ export async function suggest(
       result.message.content.length > 1000
     )
       throw Error();
-    return guide.render(JSON.parse(result.message.content));
+    return render(JSON.parse(result.message.content));
   } catch (e) {
     if (e instanceof AssistError) throw e;
     throw new AssistError(

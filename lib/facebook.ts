@@ -60,7 +60,7 @@ function unseal(id: string, bytes: Buffer) {
     ]).toString("utf8");
   } catch {
     throw new PageError(
-      "Local key does not match. Restore the original key or reconnect this Page.",
+      "Connection key does not match. Restore the original key or reconnect this Page.",
       409,
       true,
     );
@@ -1151,7 +1151,7 @@ export async function facebookAction(
     await event("disconnected Facebook Page · " + row.name);
     return {
       message:
-        "Local connection removed. Manage remaining permissions in Facebook.",
+        "Connection removed. Manage remaining permissions in Facebook.",
     };
   }
   if (action === "facebookClassify") {

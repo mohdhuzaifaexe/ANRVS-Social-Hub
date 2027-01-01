@@ -508,8 +508,8 @@ export function Analytics({
     );
   const canSync =
     !desk.preview && desk.me.role === "Admin" &&
-    window.location.hostname === "127.0.0.1" &&
-    window.location.protocol === "http:";
+    (desk.hosted ? fb.ready : window.location.hostname === "127.0.0.1" &&
+    window.location.protocol === "http:");
   const key = days === 7 ? "week" : "days_28";
   const stats = report?.[key];
   const data = report
@@ -629,7 +629,7 @@ export function Analytics({
           <p>
             {canSync
               ? "Choose Refresh analytics to read recent public posts and available metrics."
-              : "A local admin can refresh analytics for the team."}
+              : "An admin can refresh analytics for the team."}
           </p>
           <small>
             This check does not publish anything or change your inbox.

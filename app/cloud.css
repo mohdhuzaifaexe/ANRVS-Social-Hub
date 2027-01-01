@@ -1,0 +1,12 @@
+.cloud-card, .cloud-health > div { display: grid; gap: .7rem; min-width: 0; }
+.cloud-card .idea-top { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.cloud-card strong svg { vertical-align: text-bottom; margin-right: .25rem; }
+.cloud-card progress { width: 100%; accent-color: var(--primary, #087064); }
+.cloud-health, .cloud-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 12rem),1fr)); gap: .7rem; }
+.cloud-health > div, .cloud-usage, .cloud-caption { padding: 1rem; border-radius: .8rem; background: var(--soft, #1188750c); border: 1px solid #869daa45; }
+.cloud-health > div { align-content: start; gap: .35rem; }
+.cloud-warn { font-weight: 700; border-inline-start: 4px solid #df9926; padding-inline-start: .5rem; }
+.cloud-caption summary, .cloud-usage summary { cursor: pointer; font-weight: 600; }
+.cloud-caption .cloud-card { margin-top: .85rem; }
+.cloud-usage { margin-bottom: 1rem; }
+.cloud-caption p { overflow-wrap: anywhere; line-height: 1.65; }

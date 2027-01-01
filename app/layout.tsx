@@ -1,3 +1,4 @@
+import "./cloud.css";
 import "./globals.css";
 import "./workspace.css";
 import "./stations.css";

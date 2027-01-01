@@ -1,7 +1,7 @@
-# ANRVS hosted pilot · Batches 2 and 3
+# ANRVS hosted pilot · Batches 2 to 5
 
 The laptop and cloud have separate users, records, images and backups. Use sample data
-on the cloud first. Nothing imports the laptop database, keys or Facebook credentials.
+on the cloud first. Only the separate [CLOUD.md](CLOUD.md) transfer tool can import content. It excludes login and provider credentials.
 No local schema change or new package is required for these batches.
 
 ## 1. Check the patch on Windows
@@ -83,7 +83,7 @@ Never use NEXT_PUBLIC_ for a secret.
 | ANRVS_HOSTED | 1 |
 | DATABASE_URL | Neon Connect URL for the same database with pooling ON. The first hostname label ends in -pooler. Keep sslmode=require and channel_binding=require. |
 
-Do not copy the desktop .env or set ANRVS_PREVIEW, ANRVS_SOCIAL_KEY or local scheduler
+Do not copy the desktop .env or its key. Do not set ANRVS_PREVIEW or local scheduler
 variables. Login requires VERCEL=1, VERCEL_ENV=production, the exact
 VERCEL_PROJECT_PRODUCTION_URL, HTTPS and same-origin writes. Branch preview URLs and
 other aliases cannot use the API. After changing variables redeploy Production.
@@ -133,7 +133,7 @@ a separate laptop-only option.
 
 ## 6. Social accounts and monitoring
 
-Facebook actions, automatic posting and scheduled delivery are disabled on this host.
+For optional Facebook reads and Gemini captions follow [CLOUD.md](CLOUD.md). Automatic posting and scheduled delivery stay disabled on this host.
 Use manual sharing. Instagram and X are off by default. Their existing admin-only
 read flows can use the production host with the separate server credentials described
 in README.md. Keep ANRVS_INSTAGRAM_READS and ANRVS_X_READS unset for the free pilot.

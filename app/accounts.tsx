@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Unlink,
 } from "lucide-react";
+import { CloudPanel } from "./cloud-tools";
 import { XPanel } from "./x-panel";
 import { Instagram } from "./instagram";
 import { FacebookFeed } from "./facebook-feed";
@@ -109,8 +110,9 @@ export function Accounts({
   }
   return (
     <div className="accounts-grid">
+      {desk.hosted && admin && <CloudPanel accounts />}
       <XPanel desk={desk} compose={compose} open={open} busy={disabled || step !== "idle"} />
-      <Instagram desk={desk} open={open} busy={disabled || step !== "idle"} />
+      <Instagram compose={compose} desk={desk} open={open} busy={disabled || step !== "idle"} />
       <section className="panel facebook">
         <div className="account-header">
           <span className="fb-logo" aria-hidden="true">
@@ -145,15 +147,15 @@ export function Accounts({
                 <dd>{when(fb.checked)}</dd>
               </div>
             </dl>
-            <small>
+            {!desk.hosted && <small>
               Post permission at connection · {fb.post_grant === true ? "Granted" :
                 fb.post_grant === false ? "Not granted" : "Not checked"}
-            </small>
+            </small>}
             <small>
               Insights permission at connection · {fb.insights_grant === true ? "Granted" :
                 fb.insights_grant === false ? "Not granted" : "Not checked"}
             </small>
-            {admin && fb.post_grant !== true && (
+            {!desk.hosted && admin && fb.post_grant !== true && (
               <small>For direct posts, reconnect this Page with pages_manage_posts.</small>
             )}
             {fb.status === "Reconnect" && (
@@ -175,20 +177,20 @@ export function Accounts({
             status visible to the team.
           </p>
         )}
-        {desk.hosted ? (
-          <p>Hosted mode supports manual Facebook sharing. No Facebook account or scheduler is connected here.</p>
-        ) : desk.preview ? (
+        {desk.hosted && <p>{fb.ready?"Facebook reads enabled.":"Facebook reads off."} Sharing is manual. No scheduler runs here.</p>}
+        {desk.preview ? (
           <p>Local preview uses saved Facebook data. Connection changes and live requests are off.</p>
         ) : admin ? (
           <>
-            {!local ? (
+            {!local && !desk.hosted ? (
               <p>
                 Manage this connection from http://127.0.0.1:3000 on the Hub
                 computer.
               </p>
             ) : (
               <>
-                {!fb.ready && (
+                {desk.hosted && !fb.setupPage && (!linked || fb.status==="Reconnect") && <small>To connect, configure Facebook reads, Page ID, encryption key and temporary user token in Vercel Production. See CLOUD.md.</small>}
+                {!desk.hosted && !fb.ready && (
                   <p>
                     Start the Hub with START.cmd to load the local connection
                     key.
@@ -205,7 +207,12 @@ export function Accounts({
                         Check access
                       </button>
                     )}
-                    <button
+                    {desk.hosted ? (
+                      <button className="primary" disabled={disabled || !fb.setupPage}
+                        onClick={()=>{setDirect(true); void search("",fb.setupPage);}}>
+                        {pending?"Checking…":linked?"Preview reconnection":"Preview Page"}
+                      </button>
+                    ) : <><button
                       className="primary"
                       disabled={disabled || !fb.ready}
                       onClick={() => begin(false)}
@@ -218,7 +225,7 @@ export function Accounts({
                       onClick={() => begin(true)}
                     >
                       {linked ? "Reconnect by Page ID" : "Connect by Page ID"}
-                    </button>
+                    </button></>}
                     {linked && (
                       <button
                         className="disconnect"
@@ -323,13 +330,13 @@ export function Accounts({
                     className="fb-step"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (disabled || !chosen || !token.current) return;
+                      if (disabled || !chosen || (!desk.hosted && !token.current)) return;
                       const data = {
                         ...action(
                           direct ? "facebookConnectById" : "facebookConnect",
                         ),
                         pageId: chosen.id,
-                        token: token.current,
+                        token: desk.hosted ? undefined : token.current,
                       };
                       reset();
                       void save(data);
@@ -434,7 +441,7 @@ export function Accounts({
           checkReply={(postId, commentId, synced) =>
             save({ ...action("facebookCheckReply"), postId, commentId, synced })}
           syncComments={(postId) => save({ ...action("facebookComments"), postId })}
-          canSync={admin && local && !desk.preview}
+          canSync={admin && (desk.hosted ? fb.ready : local) && !desk.preview}
           busy={disabled || step !== "idle"}
           sync={() => save(action("facebookSync"))}
         />

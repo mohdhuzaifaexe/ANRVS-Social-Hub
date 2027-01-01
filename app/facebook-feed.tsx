@@ -207,7 +207,7 @@ export function FacebookFeed({
           <small>
             {canSync
               ? "Select Sync now to read up to 25 published posts from this Page."
-              : "A local admin can sync up to 25 published posts for the team."}
+              : "An admin can sync up to 25 published posts for the team."}
           </small>
         </div>
       ) : error ? (

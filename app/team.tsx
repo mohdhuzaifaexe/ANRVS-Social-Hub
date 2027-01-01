@@ -429,7 +429,7 @@ function Retention({ hosted }: { hosted: boolean }) {
       <details>
         <summary>Backup and hosted access</summary>
         {hosted ? (
-          <p>Back up the Neon database separately. Verify restores on an isolated branch before relying on them. Laptop backups do not include this workspace.</p>
+          <p>Run the private cloud-data.ps1 Backup command on the laptop for an encrypted content backup and restore drill. See CLOUD.md for exclusions. Keep a separate full Neon backup.</p>
         ) : <p>Keep this workspace local. Follow the offline restore drill in README.md and review the private report before considering hosting.</p>}
       </details>
     </section>

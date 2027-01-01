@@ -1,10 +1,11 @@
 # Railway Samiti Social Hub • v0.2
 
-## Batches 2 and 3 · Optional hosted rehearsal
+## Batches 4 and 5 · Hosted workspace
+
+See [CLOUD.md](CLOUD.md) for the content transfer plan, verified encrypted content backups, optional Meta reads, account health, Gemini caption suggestions and the usage dashboard.
 
 Follow [HOSTING.md](HOSTING.md) for the separate Neon bootstrap, Vercel production
-address, HTTPS access, optional Gemini suggestions and rollback. Hosted Facebook
-actions and scheduled publishing stay disabled. No machine data is uploaded by
+address, HTTPS access, optional Gemini suggestions and rollback. Hosted publishing and scheduling stay disabled. No machine data is uploaded by
 the patch. The Windows setup and loopback instructions below apply to local use.
 
 
@@ -112,7 +113,7 @@ If setup reports a connection error, check the PostgreSQL service, local port an
 
 ## Scope
 
-This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and image data is stored in PostgreSQL. Templates are fixed examples. Enter a separate draft per platform. Analytics refresh is manual. Only explicitly scheduled Facebook posts publish automatically. There is no automatic fact checking or connected AI.
+This is a development pilot. Keep it on loopback. Public deployment needs network-level traffic controls, HTTPS, tested backup restoration, privacy controls, migrations and operational monitoring. The content list currently loads all items, activity shows the last 50 events and image data is stored in PostgreSQL. Templates are fixed examples. Enter a separate draft per platform. Analytics refresh is manual. Only explicitly scheduled Facebook posts publish automatically. Suggestions require human review and do not verify facts.
 
 ## ANRVS-005 • Editorial dashboard
 

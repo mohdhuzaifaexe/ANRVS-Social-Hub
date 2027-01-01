@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Camera, ExternalLink, RefreshCw } from "lucide-react";
-import type { Desk, Item } from "../lib/desk";
+import type { Desk, Item, Draft } from "../lib/desk";
 import type { IGView } from "../lib/instagram";
 
 function date(value: string | number) {
@@ -90,15 +90,18 @@ async function request(data?: Record<string, unknown>): Promise<IGView> {
 
 export function Instagram({
   desk,
+  compose,
   open,
   busy,
 }: {
   desk: Desk;
+  compose: (d: Draft) => void;
   open: (i: Item) => void;
   busy: boolean;
 }) {
   const admin = desk.me.role === "Admin";
   const [view, setView] = useState<IGView>();
+  const [station, setStation] = useState("");
   const [choice, pick] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -265,11 +268,12 @@ export function Instagram({
                   Access until {date(saved.expires)} ·{" "}
                   {saved.synced ? "Last media sync " + date(saved.synced) : "No media sync yet"}
                 </small>
+                {saved.expires <= Date.now() && <p role="alert">Access expired. Update the server credential and reconnect. Disconnecting clears this snapshot.</p>}
                 {!saved.allowed && <p>Comment permission missing. Check comments in Instagram.</p>}
                 {remove ? (
                   <>
                     <p>
-                      Remove this {demo ? "sample" : "local"} connection and its cached media and
+                      Remove this {demo ? "sample" : desk.hosted ? "hosted" : "local"} connection and its cached media and
                       comments? Drafts and Facebook schedules stay unchanged.
                     </p>
                     <div className="row">
@@ -289,7 +293,7 @@ export function Instagram({
                   <div className="row">
                     <button
                       className="primary"
-                      disabled={locked || off}
+                      disabled={locked || off || saved.expires <= Date.now()}
                       onClick={() => act("instagramSync")}
                     >
                       <RefreshCw size={16} />
@@ -311,6 +315,15 @@ export function Instagram({
                   {saved.limited ? "Limited results" : "Recent snapshot"} · Up to 12 posts and 24
                   comments per post
                 </small>
+              )}
+              {desk.hosted && !off && saved.media.some(m=>m.comments?.length) && (
+                <label>Station for Instagram replies
+                  <select value={station} onChange={e=>setStation(e.target.value)}>
+                    <option value="">Choose a station</option>
+                    {desk.directory.map(s=><option key={s.station} value={s.station}>{s.name} · {s.code}</option>)}
+                  </select>
+                  <small>Review the original first. A draft copies the visible comment to the team editor. Sharing stays manual.</small>
+                </label>
               )}
               {saved.media.length > 0 && (
                 <div className="ig-grid">
@@ -342,7 +355,7 @@ export function Instagram({
                         )}
                         {saved.allowed && (
                           <button
-                            disabled={locked || off || remove}
+                            disabled={locked || off || remove || saved.expires <= Date.now()}
                             onClick={() => act("instagramComments", { mediaId: m.id })}
                           >
                             {m.checked ? "Refresh comments" : "Import comments"}
@@ -356,6 +369,13 @@ export function Instagram({
                               <div key={c.id}>
                                 <p dir="auto">{c.text || "No text"}</p>
                                 <small>{date(c.date)}</small>
+                                {desk.hosted && !off && c.text && c.text !== "[Private details or link hidden]" && Array.from(c.text).length < 500 && (
+                                  <button type="button" disabled={locked || remove || !station}
+                                    onClick={()=>compose({kind:"Reply",platform:"Instagram",station,category:"Feedback",
+                                      title:"Instagram feedback",incoming:c.text,source:"",body:""})}>
+                                    Draft Instagram reply
+                                  </button>
+                                )}
                               </div>
                             ))}
                           </div>

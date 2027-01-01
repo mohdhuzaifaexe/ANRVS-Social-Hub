@@ -18,6 +18,7 @@ import { attached, MediaLibrary, Attachments, PostImages } from "./media";
 import { Calendar, PlanDialog, PlanSummary, type Planner } from "./calendar";
 import { Stations } from "./stations";
 import { Versions, VersionEditor, CaptionHint } from "./versions";
+import { CaptionHelp } from "./cloud-tools";
 import { Assistant, DraftChecks } from "./assistant";
 import { ReplyChecks, ReplyHelp } from "./reply-guide";
 import { adaptCaption } from "../lib/assistant";
@@ -781,7 +782,7 @@ export default function Home() {
         </header>
         {desk.hosted && (
           <p className="preview-notice" role="status">
-            Hosted workspace · Changes save to Neon · Facebook and automatic publishing are off
+            Hosted workspace · Changes save to Neon · {desk.facebook.ready ? "Facebook reads enabled" : "Facebook reads off"} · Manual publishing only
           </p>
         )}
         {desk.preview && (
@@ -1055,7 +1056,7 @@ export default function Home() {
               const response = await request({
                 action: pageId === undefined ? "facebookFind" : "facebookFindById",
                 pageId,
-                token,
+                token: desk.hosted ? undefined : token,
               });
               if (response.signedOut) {
                 setDesk(null);
@@ -1342,6 +1343,9 @@ export default function Home() {
                       />
                     </>
                   )}
+                  {draft.kind==="Post" && desk.hosted && desk.replyAssistance==="gemini" &&
+                    <CaptionHelp key={JSON.stringify([draft.station,draft.platform])} draft={draft} busy={busy}
+                      apply={body=>patch({body})} />}
                   {draft.kind === "Reply" && <TemplatePicker templates={desk.templates ?? []}
                     current={draft.body} apply={body => patch({ body })} />}
                   <label>

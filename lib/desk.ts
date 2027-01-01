@@ -234,6 +234,7 @@ export type Desk = {
   unreadComments: number;
   schedules: {id:number; item:number; status:string; note:string; actor:string; due:string}[];
   facebook: {
+    setupPage?: string;
     insights_grant: boolean | null;
     scheduler: boolean;
     post_grant: boolean | null;

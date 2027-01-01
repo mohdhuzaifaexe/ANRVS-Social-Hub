@@ -363,7 +363,7 @@ export function FacebookInbox({
           </div>
         )}
         <small>
-          Local admins can import up to 50 recent top-level comments for the
+          Admins can import up to 50 recent top-level comments for the
           whole team. Replied means a confirmed send or a recorded link. Check
           Page reply looks at up to 50 visible replies on one comment. A match
           is separate from team approval. Verify on Facebook before posting.
@@ -388,7 +388,7 @@ export function FacebookInbox({
         <div className="fb-empty">
           {canSync
             ? "Select Sync comments to import this post’s comments."
-            : "A local admin can sync this post’s comments."}
+            : "An admin can sync this post’s comments."}
         </div>
       ) : !rows.length ? (
         <div className="fb-empty">
