@@ -231,7 +231,7 @@ export function Stations({
       ? "Built-in stations cannot be deleted."
       : history.length ||
           records.length ||
-          desk.media.some((m) => m.station === current.station)
+          desk.mediaStats.stations.includes(current.station)
         ? "This station has linked posts, replies, records or images and cannot be deleted."
         : "";
   async function removeStation() {
@@ -550,7 +550,8 @@ export function Stations({
                 <div className="st-buttons">
                   <button
                     className="text"
-                    onClick={() => compose(topicDraft(current, e))}
+                    onClick={() => compose({ ...topicDraft(current, e),
+                      sourceRef: desk.sourceReady ? { topic: e.topic, revision: e.revision } : undefined })}
                   >
                     Draft post <ArrowUpRight />
                   </button>

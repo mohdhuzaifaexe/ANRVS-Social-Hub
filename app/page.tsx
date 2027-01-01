@@ -1,4 +1,6 @@
 "use client";
+import { SourcePicker, SourceWork, SourceHistory } from "./source-review";
+import { sourceQueue } from "../lib/source-review";
 import { inScope, reviewerLabel, scopes } from "../lib/editorial";
 import { ReviewerField, SetupNotice, Templates, TemplatePicker } from "./editorial";
 import { usePager } from "./pager";
@@ -129,9 +131,9 @@ const blank = (reply = false): Draft => ({
 function tag(s: string) {
   return <span className={"tag t" + states.indexOf(s)}>{s}</span>;
 }
-async function request(data?: Record<string, unknown>) {
+async function request(data?: Record<string, unknown>, suffix = "") {
   const res = await fetch(
-    "/api/hub",
+    "/api/hub" + suffix,
     data?.form instanceof FormData
       ? { method: "POST", body: data.form }
       : data
@@ -266,8 +268,11 @@ export default function Home() {
     setSavedCode("");
     window.scrollTo(0, 0);
   }
-  async function load() {
-    const d = (await request()) as Desk | null;
+  async function load(uploaded?: number) {
+    const ids = [...(draft?.images ?? [])];
+    if (uploaded) ids.push(uploaded);
+    const suffix = ids.length ? "?" + ids.map(id => "keepImage=" + id).join("&") : "";
+    const d = (await request(undefined, suffix)) as Desk | null;
     if (!d) go(0);
     else {
       const keys = new Set(d.directory.map((s) => s.station));
@@ -316,7 +321,7 @@ export default function Home() {
           );
         return;
       }
-      const d = await load();
+      const d = await load(result?.mediaId);
       if (d && result?.mediaId) {
         setToast(
           data?.action === "uploadImage"
@@ -566,6 +571,7 @@ export default function Home() {
       </main>
     );
   const { me, items, events, directory } = desk;
+  const sourceTasks = sourceQueue(desk);
   const stations = directory.map((s) => s.station);
   const directoryByKey = new Map(directory.map((s) => [s.station, s]));
   const label = (key: string) => directoryByKey.get(key)?.name ?? key;
@@ -619,6 +625,7 @@ export default function Home() {
     act({ action, id: item?.id, revision: item?.revision, ...extra });
   const patch = (d: Partial<Draft>) => {
     const next = { ...draft!, ...d };
+    if (d.station && draft && d.station !== draft.station) next.sourceRef = null;
     if (d.platform && draft && d.platform !== draft.platform)
       next.mediaPlan = newPlatformPlan(attached(desk, next.images), next.mediaPlan);
     if (d.images && next.mediaPlan)
@@ -628,6 +635,9 @@ export default function Home() {
   const mediaWarning = item?.kind === "Post" && attached(desk,item.images)
     .some(m => reviewIssue(reviewFor(m,item.mediaPlan),item.body));
   const mediaProps = {
+    remember: (image: Desk["media"][number]) => setDesk(d => d && ({
+      ...d, media: [...d.media.filter(m => m.id !== image.id), image],
+    })),
     desk,
     busy,
     error,
@@ -693,7 +703,7 @@ export default function Home() {
                 <span>{p}</span>
                 {i === 12 && desk.unreadComments > 0 && <em>{desk.unreadComments > 99 ? "99+" : desk.unreadComments}</em>}
                 {i === 3 && (
-                  <em>{items.filter((t) => t.state === "In review").length}</em>
+                  <em>{items.filter((t) => t.state === "In review").length + sourceTasks.length}</em>
                 )}
               </button>
             );
@@ -833,6 +843,8 @@ export default function Home() {
                   </button>
                 )}
               </div>
+              {page === 3 && <SourceWork desk={desk} tasks={sourceTasks} busy={busy}
+                open={setItem} save={act} record={r => fromToday({ kind: "station", station: r.station, topic: r.topic })} />}
               {(page === 2 || page === 3) && !desk.editorialReady && review && <SetupNotice />}
               {page === 2 && desk.editorialReady && review &&
                 <Templates templates={desk.templates ?? []} busy={busy} save={act} />}
@@ -1229,7 +1241,7 @@ export default function Home() {
                             station,
                             directory,
                           );
-                          if (nextDraft) setDraft(nextDraft);
+                          if (nextDraft) setDraft({ ...nextDraft, sourceRef: null });
                           else if (
                             confirm(
                               "Keep your text and change the station to " +
@@ -1318,7 +1330,9 @@ export default function Home() {
                         desk={desk}
                         id={item?.id}
                         draft={draft}
-                        apply={(body) => patch({ body })}
+                        apply={(body, ref, source) => patch(ref && desk.sourceReady
+                          ? { body, sourceRef: ref, source: desk.log.find(e =>
+                              e.topic === ref.topic && e.revision === ref.revision)?.source ?? source ?? "" } : { body })}
                       />
                     </>
                   )}
@@ -1347,6 +1361,7 @@ export default function Home() {
                       ))}
                     </select>
                   </label>
+                  {desk.sourceReady && <SourcePicker desk={desk} draft={draft} patch={patch} />}
                   <label>
                     Source link{" "}
                     {draft.category === "Official update"
@@ -1413,6 +1428,7 @@ export default function Home() {
                         photos={item.images?.length ?? 0}
                       />
                     )}
+                  {desk.sourceReady && <SourceHistory key={item.id} item={item} desk={desk} busy={busy} save={act} open={setItem} />}
                   {item.source && (
                     <a
                       href={item.source}

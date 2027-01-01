@@ -137,6 +137,7 @@ test("records use the latest revision, stay scoped to the station and omit inter
   const records = relatedRecords(log, "Tanda", ctx);
   assert.equal(records.length, 3);
   assert.deepEqual(records[0], {
+    ref: { topic: "t", revision: 2 }, survey: false,
     title: "Tanda passenger service",
     type: "RTI reply",
     date: r.document_date,

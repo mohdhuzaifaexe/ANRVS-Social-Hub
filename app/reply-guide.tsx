@@ -27,7 +27,7 @@ type Props = {
   id?: number;
   caption?: string;
   busy?: boolean;
-  apply: (body: string) => void;
+  apply: (body: string, ref?: Draft["sourceRef"], source?: string) => void;
 };
 
 export function ReplyChecks({
@@ -248,10 +248,10 @@ function Options({ desk, draft, caption, busy, id, apply }: Props) {
                       onClick={() => {
                         if (
                           confirm(
-                            "Check that this document and route match the comment. Use this wording and replace any current reply?",
+                            "Check that this document and route match the comment. Use this wording and replace the current reply and record link?",
                           )
                         )
-                          apply(text);
+                          apply(text, r.ref, r.link);
                       }}
                     >
                       <PenLine size={15} />

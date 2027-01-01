@@ -18,3 +18,11 @@
 .ed-options input[type=checkbox] { width: 18px; height: 18px; flex-shrink: 0; margin: 0; }
 .ed-summary { overflow-wrap: anywhere; }
 .ed-box > select { margin: 8px 0; }
+
+.sr-task { padding: 16px 0; border-top: 1px solid var(--line); margin-top: 12px; }
+.sr-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 12px 0; }
+.sr-compare > div { padding: 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+.sr-compare small { display: block; margin: 6px 0; }
+@media (max-width: 760px) {
+  .sr-compare { grid-template-columns: minmax(0, 1fr); }
+}

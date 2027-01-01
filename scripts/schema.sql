@@ -315,3 +315,19 @@ CREATE TABLE IF NOT EXISTS reply_templates (
  body text NOT NULL CHECK(length(body) BETWEEN 1 AND 1500),
  revision integer NOT NULL DEFAULT 1, updated_by integer NOT NULL REFERENCES members
 );
+
+-- 043. Links never rewrite an existing publication or its original permalink.
+CREATE TABLE IF NOT EXISTS item_sources (
+ item int PRIMARY KEY REFERENCES items, topic text NOT NULL, revision int NOT NULL,
+ FOREIGN KEY(topic,revision) REFERENCES station_log(topic,revision)
+);
+CREATE TABLE IF NOT EXISTS source_decisions (
+ item int REFERENCES items, topic text, revision int,
+ actor int NOT NULL REFERENCES members, checked_at timestamptz NOT NULL DEFAULT now(),
+ correction int UNIQUE REFERENCES items CHECK (correction <> item),
+ PRIMARY KEY(item,topic,revision),
+ FOREIGN KEY(topic,revision) REFERENCES station_log(topic,revision)
+);
+-- 045. Break upload ties consistently, including restored libraries.
+CREATE INDEX IF NOT EXISTS media_by_uploaded_id ON media(uploaded DESC,id DESC);
+CREATE INDEX IF NOT EXISTS media_by_parent ON media(crop_of) WHERE crop_of IS NOT NULL;

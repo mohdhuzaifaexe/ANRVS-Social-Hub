@@ -406,6 +406,8 @@ export function relatedRecords(
     )
     .map((e) => ({
       title: e.title,
+      ref: { topic: e.topic, revision: e.revision },
+      survey: e.proof?.claim_type === "Survey",
       type: e.evidence === "None" ? e.kind : e.evidence,
       date: e.document_date,
       link: recordLink(e.source),
@@ -450,11 +452,13 @@ export function evidenceState(e: Entry, today: string) {
 // Only a fixed topic label and an ISO document date can enter this template.
 // Dates describe the document itself, never an opening or approval.
 export function sourceReply(
-  r: { type: string; date: string | null; checked: boolean; match: boolean },
+  r: { type: string; date: string | null; checked: boolean; match: boolean; survey?: boolean },
   topic: Topic | undefined,
   today: string,
 ) {
   if (!r.match || !topic || !Object.hasOwn(labels, topic)) return "";
+  if (r.survey && r.checked)
+    return "इस दस्तावेज़ में सर्वे का उल्लेख है। इससे निर्माण की मंज़ूरी या यात्री सेवा शुरू होने की तारीख की पुष्टि नहीं होती। यदि आपके पास रेलवे की नई सूचना है तो कृपया उसका सार्वजनिक लिंक साझा करें।";
   const subject = labels[topic];
   if (
     !r.date ||

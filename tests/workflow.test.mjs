@@ -369,6 +369,64 @@ test(
     // Opt in only on a disposable, disconnected local test hub. The outside
     // HTTP requests must see committed fixtures, so a DB rollback is insufficient.
     if (process.env.ANRVS_TEST_MODERATION === "1") {
+      await t.test("media pages at 1, 25 and 1000 tied uploads remain complete in both directions",async t=>{
+        const { default: pg } = await import("pg");
+        const connectionString = process.env.DATABASE_URL;
+        assert.match(new URL(connectionString).hostname,/^(127\.0\.0\.1|localhost)$/);
+        const db = new pg.Client({connectionString});
+        await db.connect();
+        const token = random(), ids = [], owner = (await call(admin)).me.id;
+        t.after(async()=>{
+          try { await db.query("DELETE FROM media WHERE id=ANY($1::int[])",[ids]); }
+          finally { await db.end(); }
+        });
+        const page = async (i,suffix="",status=200,cookie=viewer) => {
+          const url = base + "/api/hub?mediaPage=" + i + "&q=" + token + suffix;
+          const response = await fetch(url,{headers:{cookie}});
+          assert.equal(response.status,status);
+          return response.json();
+        };
+        await page(1,"",401,"");
+        await page(0,"",400);
+        await page(1,"&usage=invalid",400);
+        await page(1,"&exclude=1&exclude=2&exclude=3&exclude=4&exclude=5",400);
+        const before = (await call(viewer)).mediaStats;
+        for (const total of [1,25,1000]) {
+          const added = await db.query(`INSERT INTO media(station,uploader,filename,caption,alt,format,width,height,bytes,
+            original_hash,image_hash,image,thumbnail,uploaded)
+            SELECT CASE WHEN n%2=0 THEN 'Tanda' ELSE NULL END,$1,$2 || n::text,'टांडा','Alt','png',
+              1,1,1,$2 || n::text,$2 || n::text,'x','y','2024-01-01'
+            FROM generate_series($3::int,$4::int) n RETURNING id`,[owner,token,ids.length+1,total]);
+          ids.push(...added.rows.map(r=>r.id));
+          const expected = [...ids].sort((a,b)=>b-a);
+          const pages = Math.ceil(total/12);
+          for (const reverse of [false,true]) {
+            const all = [];
+            for(let i=1;i<=pages;i++) {
+              const data = await page(reverse ? pages-i+1 : i);
+              assert.equal(data.total,total);
+              assert.ok(data.rows.length<=12);
+              assert.equal(data.rows[0].image,undefined);
+              assert.equal(data.rows[0].image_hash,undefined);
+              const part = data.rows.map(r=>r.id);
+              if (reverse) all.unshift(...part); else all.push(...part);
+            }
+            assert.deepEqual(all,expected);
+          }
+        }
+        const desk = await call(viewer);
+        assert.equal(desk.mediaStats.total,before.total+1000);
+        assert.equal(desk.mediaStats.bytes,before.bytes+1000);
+        assert.ok(desk.mediaStats.stations.includes("Tanda"));
+        assert.ok(desk.media.filter(m=>ids.includes(m.id)).length<=12);
+        assert.equal((await page(1,"&station=Tanda&usage=free&author="+owner)).total,500);
+        assert.equal((await page(1,"&forPost=Malipur&exclude="+ids[0])).total,499);
+        assert.equal((await page(1,"&usage=used")).total,0);
+        assert.equal((await page(1,"&station=*")).total,500);
+        assert.equal((await page(9999)).page,84);
+        const retained = await fetch(base+"/api/hub?keepImage="+ids[0],{headers:{cookie:viewer}});
+        assert.ok((await retained.json()).media.some(m=>m.id===ids[0]));
+      });
       await t.test("monthly reservations respect both caps and reset with the IST month", async t => {
         const { default: pg } = await import("pg");
         const { reserve } = await import("../lib/reply-assist.ts");
@@ -1432,6 +1490,78 @@ test(
       await call(reviewer,update,409);
       assert.deepEqual((await call(viewer)).templates,[]);
       assert.equal((await call(creator)).items.length,before.items.length);
+    });
+    await t.test("source decisions lock the original publication and require the exact independently reviewed revision", async()=>{
+      const proof = {issuer:"Division",page_ref:"Page 1",excerpt:"सर्वे का विवरण",claim_type:"Survey",
+        issue_owner:null,original_post:"",correction_url:"",resolution_proof:""};
+      const data = {action:"addTopic",station:"Tanda",kind:"Project",status:"Proposed",title:"Passenger service",
+        notes:"PRIVATE NOTE",source:"https://example.org/one",reference:"R/1",document_date:"2020-01-01",
+        evidence:"RTI reply",source_checked:true,proof};
+      const {topic} = await call(creator,data);
+      const ref = {topic,revision:1};
+      const document = {...draft,source:data.source,category:"Feedback",sourceRef:ref};
+      const create = extra => call(creator,{action:"create",draft:{...document,...extra}},409);
+      await create({station:"Malipur"});
+      await create({source:"https://example.org/wrong"});
+      await create({sourceRef:{topic,revision:2}});
+      const {id} = await call(creator,{action:"create",draft:document});
+      const held = await call(creator,{action:"create",draft:document});
+      const historical = await call(creator,{action:"create",draft:{...document,sourceRef:null,kind:"Post"}});
+      const publish = async (item,writer,second) => {
+        await call(writer,{action:"submit",id:item,revision:1});
+        await call(second,{action:"approve",id:item,revision:2});
+        await call(writer,{action:"shared",id:item,revision:3,link:"https://www.facebook.com/example/posts/"+item});
+      };
+      await publish(id,creator,reviewer);
+      await publish(historical.id,creator,reviewer);
+      const original = (await call(viewer)).items.find(i=>i.id===id);
+      assert.deepEqual(original.sourceRef,ref);
+      const edit = {...data,action:"editTopic",topic,revision:1,source:"https://example.org/two",document_date:"2020-02-01"};
+      await call(creator,edit);
+      await call(creator,{action:"submit",id:held.id,revision:1},409);
+      const link = {action:"decideSource",decision:"Link",id:historical.id,revision:4,ref,confirm:true};
+      await call(creator,link,403);
+      await call(admin,link);
+      await call(admin,link,409);
+      const decide = {...link,id,ref:{topic,revision:2},decision:"Correct"};
+      for (const cookie of [viewer,creator]) await call(cookie,decide,403);
+      await call(admin,decide,409);
+      await call(reviewer,{...decide,action:"reviewSource",topic,station:"Tanda",revision:2},400);
+      const review = {action:"reviewSource",topic,station:"Tanda",revision:2,confirm:true};
+      await call(creator,review,403);
+      await call(reviewer,review);
+      await call(admin,{...decide,ref},409);
+      await call(admin,{...decide,revision:3},409);
+      const race = await Promise.all([reviewer,admin].map(cookie=>fetch(base+"/api/hub",{
+        method:"POST",headers:{origin:base,cookie,"content-type":"application/json"},body:JSON.stringify(decide)})));
+      assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+      const after = await call(admin);
+      const decisions = after.sourceDecisions.filter(d=>d.item===id);
+      assert.equal(decisions.length,1);
+      assert.deepEqual(after.items.find(i=>i.id===id),original);
+      const correction = after.items.find(i=>i.id===decisions[0].correction);
+      assert.equal(correction.state,"Draft");
+      assert.equal(correction.kind,"Post");
+      assert.equal(correction.source,edit.source);
+      assert.equal(correction.facebook_comment,null);
+      assert.doesNotMatch(correction.body,/PRIVATE|R\/1/);
+      assert.match(correction.body,/तारीख की पुष्टि नहीं होती/);
+      const byAdmin = correction.author===after.me.id;
+      const author = byAdmin ? admin : reviewer;
+      await call(author,{action:"edit",id:correction.id,revision:1,draft:{...correction,sourceRef:null}},409);
+      await call(author,{action:"submit",id:correction.id,revision:1});
+      await call(byAdmin?reviewer:admin,{action:"approve",id:correction.id,revision:2});
+      await call(author,{action:"shared",id:correction.id,revision:3,link:original.permalink},400);
+      await call(author,{action:"shared",id:correction.id,revision:3,
+        link:"https://www.facebook.com/example/posts/"+correction.id});
+      const updated = await call(creator);
+      assert.ok(updated.items.find(i=>i.id===correction.id).permalink.endsWith("/"+correction.id));
+      assert.deepEqual(updated.items.find(i=>i.id===id),original);
+      await call(reviewer,{...decide,id:historical.id,decision:"Keep"});
+      await call(admin,{...decide,id:historical.id},409);
+      await call(creator,{...edit,revision:2,document_date:"2020-03-01"});
+      await call(admin,{...decide,ref:{topic,revision:3}},409);
+      await call(admin,{...decide,decision:"Keep"},409);
     });
     const account = {
       name: "test" + random().slice(0, 12),

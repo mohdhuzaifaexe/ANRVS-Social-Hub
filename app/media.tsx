@@ -1,5 +1,4 @@
 "use client";
-import { usePager } from "./pager";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -18,6 +17,7 @@ import { altDelivery, reviewFor, reviewIssue, type ImagePlan } from "../lib/imag
 import type { Desk, Media, Draft } from "../lib/desk";
 
 type Common = {
+  remember: (image: Media) => void;
   desk: Desk;
   busy: boolean;
   error: string;
@@ -71,21 +71,33 @@ function Gallery({
     [station, setStation] = useState(""),
     [author, setAuthor] = useState(""),
     [usage, setUsage] = useState("");
-  const used = new Set([...desk.items.flatMap((i) => i.images ?? []), ...desk.media.map(m => m.crop_of)]);
-  const matches = desk.media.filter(
-    (m) =>
-      (!post ||
-        (!post.images?.includes(m.id) &&
-          (!m.station || m.station === post.station))) &&
-      (!station || (m.station ?? "*") === station) &&
-      (!author || String(m.uploader) === author) &&
-      (!usage || (usage === "used") === used.has(m.id)) &&
-      [m.filename, m.alt, m.caption, m.writer, stationName(desk, m)]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-  );
-  const gallery = usePager()(matches, [query, station, author, usage, post?.station], 12, "Media");
+  const [page, setPage] = useState(1);
+  const [retry, refresh] = useState(0);
+  const params = new URLSearchParams({ mediaPage: String(page), station, author, usage, q: query });
+  if (post) {
+    params.set("forPost", post.station);
+    post.images?.forEach(id => params.append("exclude", String(id)));
+  }
+  const key = params.toString();
+  type Result = { key: string; desk: Desk; rows: Media[]; total: number; page: number; size: number };
+  const [result, setResult] = useState<Result>();
+  const [failed, setFailed] = useState(false);
+  const gallery = result?.key === key && result.desk === desk ? result : undefined;
+  useEffect(() => {
+    const controller = new AbortController();
+    setFailed(false);
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch("/api/hub?" + key, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (!controller.signal.aborted) setResult({ ...data, key, desk });
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }, 180);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [key, desk, retry]);
   return (
     <>
       <div className="asset-filters">
@@ -95,15 +107,16 @@ function Gallery({
             type="search"
             aria-label="Search images"
             placeholder="Search images"
+            maxLength={256}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setPage(1); setQuery(e.target.value); }}
           />
         </label>
         {!post && (
           <select
             aria-label="Media station"
             value={station}
-            onChange={(e) => setStation(e.target.value)}
+            onChange={(e) => { setPage(1); setStation(e.target.value); }}
           >
             <option value="">All stations</option>
             <option value="*">General</option>
@@ -117,7 +130,7 @@ function Gallery({
         <select
           aria-label="Uploaded by"
           value={author}
-          onChange={(e) => setAuthor(e.target.value)}
+          onChange={(e) => { setPage(1); setAuthor(e.target.value); }}
         >
           <option value="">All uploaders</option>
           {desk.members.map((m) => (
@@ -129,7 +142,7 @@ function Gallery({
         <select
           aria-label="Image usage"
           value={usage}
-          onChange={(e) => setUsage(e.target.value)}
+          onChange={(e) => { setPage(1); setUsage(e.target.value); }}
         >
           <option value="">All images</option>
           <option value="used">In use</option>
@@ -137,7 +150,7 @@ function Gallery({
         </select>
       </div>
       <div className="asset-grid">
-        {gallery.rows.map((m) => (
+        {gallery?.rows.map((m) => (
           <button
             type="button"
             className="asset-card"
@@ -147,7 +160,7 @@ function Gallery({
             <img loading="lazy" alt={m.alt} src={url(m.id, "&size=thumb")} />
             <span>
               <small>
-                {stationName(desk, m)} · {used.has(m.id) ? "In use" : "Unused"}
+                {stationName(desk, m)} · {m.used ? "In use" : "Unused"}
               </small>
               <strong>{m.caption || m.filename}</strong>
               {m.crop_of && <small>Crop of #{m.crop_of} · {m.width} × {m.height}</small>}
@@ -158,19 +171,27 @@ function Gallery({
           </button>
         ))}
       </div>
-      {gallery.controls}
-      {!matches.length && (
+      {!gallery && (failed ? <p role="alert">Could not load images. <button type="button"
+        onClick={() => refresh(n => n + 1)}>Retry</button></p> : <p role="status">Loading images…</p>)}
+      {gallery && gallery.total > 0 && (
+        <div className="row list-pages" role="group" aria-label="Media pages">
+          <button type="button" disabled={gallery.page === 1} onClick={() => setPage(gallery.page - 1)}>Previous</button>
+          <small aria-live="polite">{(gallery.page - 1) * gallery.size + 1}–{Math.min(gallery.page * gallery.size, gallery.total)} of {gallery.total}</small>
+          <button type="button" disabled={gallery.page * gallery.size >= gallery.total} onClick={() => setPage(gallery.page + 1)}>Next</button>
+        </div>
+      )}
+      {gallery && !gallery.total && (
         <div className="empty">
           <Images />
           <h3>
-            {desk.media.length
+            {desk.mediaStats.total
               ? "No matching images"
               : "Your media library is empty"}
           </h3>
           <p>
             {post
               ? "Choose an image from this station or General, or upload a new image."
-              : desk.media.length
+              : desk.mediaStats.total
                 ? "Try a different search or filter."
                 : "Uploaded images will appear here."}
           </p>
@@ -446,7 +467,7 @@ function MediaDialog({
               Uploaded by {image.writer} · {stamp(image.uploaded)} IST
             </small>
             {image.crop_of && <small>Crop of <a href={url(image.crop_of)} target="_blank" rel="noreferrer">image #{image.crop_of}</a></small>}
-            {desk.media.some(m => m.crop_of === image.id) && <small>Original protected by a saved crop.</small>}
+            {image.hasCrops && <small>Original protected by a saved crop.</small>}
             {image.caption && <p>{image.caption}</p>}
             <p>
               <b>Alt text</b> · {image.alt}
@@ -471,6 +492,7 @@ function MediaDialog({
                   className="primary"
                   type="button"
                   onClick={() => {
+                    props.remember(image);
                     choose(image.id, image.station);
                     close();
                   }}
@@ -480,7 +502,7 @@ function MediaDialog({
               )}
             </div>
             {!post &&
-              !linked.length && !desk.media.some(m => m.crop_of === image.id) &&
+              !linked.length && !image.hasCrops &&
               desk.me.role !== "Viewer" &&
               (desk.me.role === "Admin" || desk.me.id === image.uploader) && (
                 <div className="asset-head">
@@ -568,9 +590,9 @@ export function MediaLibrary({
     >
       <div className="asset-head">
         <div>
-          <h2>Team images · {desk.media.length}</h2>
+          <h2>Team images · {desk.mediaStats.total}</h2>
           <p>
-            {size(desk.media.reduce((n, m) => n + m.bytes, 0))} in optimized
+            {size(desk.mediaStats.bytes)} in optimized
             images
             {desk.me.role !== "Viewer" ? " · Drop an image here to upload" : ""}
           </p>

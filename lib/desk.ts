@@ -46,6 +46,8 @@ export type Member = {
   role: "Admin" | "Creator" | "Reviewer" | "Viewer";
 };
 export type Media = {
+  hasCrops?: boolean;
+  used?: boolean;
   crop_of?: number | null;
   crop_rect?: { left: number; top: number; width: number; height: number } | null;
   id: number;
@@ -63,6 +65,7 @@ export type Media = {
   revision: number;
 };
 export type Draft = {
+  sourceRef?: import("./source-review").SourceRef | null;
   mediaPlan?: import("./image-plan").ImagePlan;
   facebook_comment?: string | null;
   images?: number[];
@@ -221,6 +224,8 @@ export type FacebookPost = {
   shares: number | null;
 };
 export type Desk = {
+  sourceReady?: boolean;
+  sourceDecisions?: import("./source-review").SourceDecision[];
   proofReady?: boolean;
   preview?: boolean;
   replyAssistance?: "off" | "sample" | "ollama";
@@ -240,6 +245,7 @@ export type Desk = {
     revision: number;
     ready: boolean;
   };
+  mediaStats: { total: number; bytes: number; stations: string[] };
   media: Media[];
   campaigns: Campaign[];
   editorialReady?: boolean;

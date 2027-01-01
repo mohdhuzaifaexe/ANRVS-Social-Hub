@@ -7,6 +7,8 @@ import { InstagramError } from "../../../lib/instagram";
 import { sessionOptions } from "../../../lib/session.mjs";
 import { retentionPreview } from "../../../lib/retention";
 import { NextRequest, NextResponse } from "next/server";
+import { bindSource, checkLinkedSource, decideSource, refSchema, SourceError, sourcesReady } from "../../../lib/source-store";
+import { mediaPage, mediaSummary } from "../../../lib/media-page";
 import { Pool, type PoolClient } from "pg";
 import {
   facebookAction,
@@ -92,6 +94,7 @@ const url = z
   );
 const draft = z.object({
   facebook_comment: z.string().regex(/^\d{1,32}:\d{1,32}(?:_\d{1,32})?:\d{1,32}(?:_\d{1,32})?$/).nullish(),
+  sourceRef: refSchema.nullish(),
   images: z.array(assetId).max(4).optional(),
   mediaPlan: mediaPlan.optional(),
   kind: z.enum(["Post", "Reply"]),
@@ -311,6 +314,7 @@ async function db(fn: (c: PoolClient) => Promise<NextResponse>) {
     await c?.query("ROLLBACK").catch(() => {});
     if (
       e instanceof Problem ||
+      e instanceof SourceError ||
       e instanceof AssistError ||
       e instanceof TrackerError ||
       e instanceof XError ||
@@ -466,10 +470,9 @@ export async function GET(req: NextRequest) {
     }
     if (req.nextUrl.searchParams.has("image"))
       return readImage(c, req.nextUrl.searchParams);
-    const media = (
-      await c.query(`SELECT a.id,a.station,a.crop_of,a.crop_rect,a.uploader,a.filename,a.caption,a.alt,a.format,a.width,a.height,a.bytes,a.uploaded,a.revision,m.name AS writer
-      FROM media a JOIN members m ON m.id=a.uploader ORDER BY a.id DESC`)
-    ).rows;
+    if (req.nextUrl.searchParams.has("mediaPage"))
+      return json(await mediaPage(c, req.nextUrl.searchParams));
+    const { media, mediaStats } = await mediaSummary(c, req.nextUrl.searchParams);
     const members = (
       await c.query(
         `SELECT id,name,role,active,access_version,
@@ -480,9 +483,13 @@ export async function GET(req: NextRequest) {
         [me.role === "Admin", me.id],
       )
     ).rows;
+    const sourceReady = await sourcesReady(c);
+    const sourceField = sourceReady
+      ? `(SELECT jsonb_build_object('topic',s.topic,'revision',s.revision) FROM item_sources s WHERE s.item=i.id)`
+      : "NULL::jsonb";
     const items = (
       await c.query(
-        `SELECT i.*,m.name AS writer,p.assignee,p.campaign,
+        `SELECT i.*,m.name AS writer,p.assignee,p.campaign,${sourceField} AS "sourceRef",
           job.status AS schedule_status,job.note AS schedule_note,
           to_char(job.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD"T"HH24:MI') AS schedule_at,
           job.updated AS schedule_updated,job.page_id AS schedule_page,
@@ -558,6 +565,10 @@ export async function GET(req: NextRequest) {
         to_char(s.due AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI') AS due
         FROM facebook_schedules s JOIN members m ON m.id=s.actor
         WHERE s.status<>'Scheduled' ORDER BY s.updated DESC,s.id DESC LIMIT 50`)).rows,
+      sourceReady,
+      sourceDecisions: sourceReady ? (await c.query(
+        "SELECT item,topic,revision,actor,correction FROM source_decisions ORDER BY checked_at DESC,item DESC"
+      )).rows : [],
       proofReady: hasProof,
       editorialReady: ready,
       templates: ready && me.role !== "Viewer"
@@ -566,6 +577,7 @@ export async function GET(req: NextRequest) {
       preview: process.env.ANRVS_PREVIEW === "1",
       facebook: await facebookStatus(c),
       campaigns,
+      mediaStats,
       media,
       me,
       members,
@@ -1336,6 +1348,7 @@ export async function POST(req: NextRequest) {
             [...values, d.facebook_comment ?? null],
           )
         ).rows[0].id;
+        await bindSource(c, id, d.station, d.source, d.sourceRef, false);
         if (d.images?.length || d.mediaPlan)
           await setImages(c, id, d.kind, d.station, d.images ?? [], d.mediaPlan, me);
         return record(id, "drafted a " + d.kind.toLowerCase());
@@ -1350,6 +1363,7 @@ export async function POST(req: NextRequest) {
           "Only the writer may edit a current draft or returned item. Refresh to check.",
           409,
         );
+      await bindSource(c, id, d.station, d.source, d.sourceRef, true);
       if (d.images !== undefined)
         await setImages(c, id, d.kind, d.station, d.images, d.mediaPlan, me);
       else if (
@@ -1370,6 +1384,12 @@ export async function POST(req: NextRequest) {
       (await c.query("SELECT 1 FROM facebook_schedules WHERE item=$1 AND status='Scheduled'", [id])).rowCount)
       throw new Problem("Ask an admin to cancel Facebook scheduling before changing this post.", 409);
     const reviewer = ["Admin", "Reviewer"].includes(me.role);
+    if (action === "decideSource") {
+      if (!reviewer) throw new Problem("Reviewer access required.", 403);
+      const result = await decideSource(c, row, me, input);
+      await record(id, result.label);
+      return json({ id: result.id });
+    }
     if (action === "assignReviewer") {
       if (!reviewer) throw new Problem("Reviewer access required.", 403);
       await requireEditorial(c);
@@ -1433,6 +1453,9 @@ export async function POST(req: NextRequest) {
           ],
         );
         const nextId = created.rows[0].id;
+        if (await sourcesReady(c))
+          await c.query(`INSERT INTO item_sources(item,topic,revision)
+            SELECT $1,topic,revision FROM item_sources WHERE item=$2`, [nextId,id]);
         ids.push(nextId);
         const order = target.images ?? originals;
         if (order.length !== originals.length || order.some(k => !originals.includes(k)))
@@ -1511,6 +1534,7 @@ export async function POST(req: NextRequest) {
     ) {
       state = "Draft";
     } else if (action === "submit" && row.state === "Draft" && me.id === row.author) {
+      await checkLinkedSource(c, row);
       if (row.category === "Official update" && !row.source)
         throw new Problem(
           "Add a source link before submitting an official update.",
@@ -1525,6 +1549,7 @@ export async function POST(req: NextRequest) {
       me.id !== row.author
     ) {
       if (action === "approve") {
+        await checkLinkedSource(c, row);
         if (row.category === "Official update" && input.verified !== true)
           throw new Problem("Check the source before approving.");
         if (row.kind === "Post") await checkMediaReview(c, row);
@@ -1549,6 +1574,12 @@ export async function POST(req: NextRequest) {
         row.platform === "X" ? "x.com" : row.platform.toLowerCase() + ".com";
       if (host !== domain && !host.endsWith("." + domain))
         throw new Problem("Use a link from " + domain + ".");
+      if (await sourcesReady(c)) {
+        const original = (await c.query(`SELECT i.permalink FROM source_decisions d
+          JOIN items i ON i.id=d.item WHERE d.correction=$1`, [id])).rows[0];
+        if (original?.permalink && new URL(original.permalink).href === new URL(link).href)
+          throw new Problem("Use a separate public link for the correction.");
+      }
       if(row.facebook_delivery==="Unconfirmed")
         await c.query("UPDATE facebook_schedules SET status='Recorded',updated=clock_timestamp() WHERE item=$1 AND status='Unconfirmed'",[id]);
       state = "Shared";

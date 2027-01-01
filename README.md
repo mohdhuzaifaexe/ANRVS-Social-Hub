@@ -645,3 +645,23 @@ Backup comparisons include each installed campaign link table and reply template
 - Replies → Hindi reply templates. Admins and reviewers maintain templates by topic.
   Writers choose one in a single reply, check it against the original post and confirm
   replacement of existing text. The picker never submits, publishes or fills a batch.
+
+## ANRVS-043 and 045 · Source reviews and media pages
+
+After the usual offline backup check, run local setup once and use preview. Old data
+stays unlinked until a team member explicitly identifies a revision.
+
+- Choose **Station record** on a post or reply. Station record drafts and record-based
+  reply suggestions carry the topic and revision. Review the public link before saving.
+  On older shared items, an admin or reviewer can confirm the historical revision once.
+- **Review queue → Source changes** compares shared work with the latest active revision.
+  It does not modify publications, cancel schedules or make a new delivery. Check scheduled
+  or previously approved work separately. Return outdated pending drafts for revision.
+- Review the new document independently in Stations. The team can record no correction or
+  prepare a separate post. Its author must review and edit the wording. A second member
+  approves as usual. Record the public correction link via **Record shared link** only
+  after sharing. The original shows the linked correction and its status.
+- The gallery and picker fetch 12 matching images per request. Search covers the whole
+  library. The initial workspace retains recent images, saved attachments and any requested
+  draft images. Totals and station protection use the complete library. Reports and CSV
+  still use all selected data. Items, record history and referenced images are not paged.
