@@ -20,6 +20,8 @@ import { adaptCaption } from "../lib/assistant";
 import { indiaDay } from "../lib/calendar";
 import { FacebookDelivery } from "./facebook-delivery";
 import { Analytics } from "./analytics";
+import { Today } from "./today";
+import type { Target } from "../lib/today";
 import { Comments } from "./comments";
 import { Accounts } from "./accounts";
 import { Team } from "./team";
@@ -63,7 +65,6 @@ import {
   canReopenPost,
   canReopenFacebookReply,
   facebookCommentLink,
-  promptFor,
   platforms,
   categories,
   idea,
@@ -178,27 +179,34 @@ export default function Home() {
   useEffect(() => {
     const tick = () => setNow(Date.now());
     const timer = setInterval(tick, 30000);
+    let midnight: ReturnType<typeof setTimeout>;
+    function scheduleMidnight() {
+      const tomorrow = Date.parse(indiaDay(Date.now()) + "T00:00:00+05:30") + 86400000;
+      midnight = setTimeout(() => {
+        tick();
+        scheduleMidnight();
+      }, Math.max(1, tomorrow - Date.now()));
+    }
+    scheduleMidnight();
     window.addEventListener("focus", tick);
     return () => {
       clearInterval(timer);
+      clearTimeout(midnight);
       window.removeEventListener("focus", tick);
     };
   }, []);
-  const [today, setToday] = useState("");
-  useEffect(() => {
-    const update = () =>
-      setToday(
-        new Date().toLocaleDateString("en-IN", {
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-          timeZone: "Asia/Kolkata",
-        }),
-      );
-    update();
-    const timer = setInterval(update, 60000);
-    return () => clearInterval(timer);
-  }, []);
+  const today = new Date(now).toLocaleDateString("en-IN", {
+    weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata",
+  });
+  const [destination, setDestination] = useState<Target>();
+  function fromToday(t: Target) {
+    if (t.kind === "review") {
+      setItem(t.item);
+      return;
+    }
+    go(t.kind === "comment" ? 12 : 6);
+    setDestination(t);
+  }
   function clearFilters() {
     setChannel("");
     setAuthor("");
@@ -227,8 +235,7 @@ export default function Home() {
   const [savedCode, setSavedCode] = useState("");
   const [inviteId, setInviteId] = useState(0);
   const [code, setCode] = useState(""),
-    [copied, setCopied] = useState(false),
-    [chosen, choose] = useState("");
+    [copied, setCopied] = useState(false);
   function close() {
     setAdapting(false);
     setPlanner(null);
@@ -243,6 +250,7 @@ export default function Home() {
     clearFilters();
     setAdvanced(false);
     setToast("");
+    setDestination(undefined);
     setPage(i);
     setOpenDue(0);
     setFocus(null);
@@ -260,7 +268,6 @@ export default function Home() {
     else {
       const keys = new Set(d.directory.map((s) => s.station));
       setStation((key) => (keys.has(key) ? key : ""));
-      choose((key) => (keys.has(key) ? key : ""));
     }
     setDesk(d);
     return d;
@@ -564,19 +571,6 @@ export default function Home() {
   ));
   const write = me.role !== "Viewer",
     review = ["Reviewer", "Admin"].includes(me.role);
-  const selected = stations.indexOf(chosen);
-  const next =
-    selected >= 0
-      ? selected
-      : stations.map((_, i) => i).sort((a, b) => last(a) - last(b))[0];
-  function last(i: number) {
-    return (
-      Date.parse(
-        items.find((t) => t.kind === "Post" && t.station === stations[i])
-          ?.updated || "",
-      ) || 0
-    );
-  }
   const visible = items.filter(
     (i) =>
       (page !== 1 || i.kind === "Post") &&
@@ -615,7 +609,7 @@ export default function Home() {
     [page, all, filter, station, query, channel, author, category], 20, "Workspace");
   const show = compactList ? visible.slice(0, 6) : itemPage.rows;
   const own = item?.author === me.id,
-    edit = own && ["Draft", "Changes"].includes(item!.state);
+    edit = write && own && ["Draft", "Changes"].includes(item!.state);
   const change = (action: string, extra = {}) =>
     act({ action, id: item?.id, revision: item?.revision, ...extra });
   const patch = (d: Partial<Draft>) => {
@@ -778,35 +772,13 @@ export default function Home() {
         {!open && alert}
         {page === 0 && (
           <>
-            <div className="hero">
-              <div>
-                <small>
-                  <Lightbulb /> POST IDEA &nbsp; / &nbsp;{" "}
-                  {directory[next].name.toUpperCase()}
-                </small>
-                <h2>{promptFor(directory[next])[0]}</h2>
-                <p lang="hi">{promptFor(directory[next])[1]}</p>
-                <div className="row">
-                  {write && (
-                    <button
-                      onClick={() =>
-                        setDraft(idea(next, "Facebook", directory))
-                      }
-                    >
-                      Use idea <ArrowUpRight />
-                    </button>
-                  )}
-                  <button
-                    className="ghost"
-                    onClick={() =>
-                      choose(stations[(next + 1) % stations.length])
-                    }
-                  >
-                    Next station <ChevronRight />
-                  </button>
-                </div>
-              </div>
-            </div>
+            <Today
+              key={me.id}
+              desk={desk}
+              day={indiaDay(now)}
+              open={fromToday}
+              compose={setDraft}
+            />
             <div className="stats">
               {counts.map((s, i) => {
                 const Icon = [
@@ -1008,6 +980,7 @@ export default function Home() {
         ) : page === 12 ? (
           <Comments
             key={desk.facebook.page_id || "none"}
+            initialComment={destination?.kind === "comment" ? destination.key : undefined}
             desk={desk}
             busy={busy}
             open={setItem}
@@ -1100,6 +1073,7 @@ export default function Home() {
             key={openDue}
             today={indiaDay(now)}
             showDue={!!openDue}
+            initialRecord={destination?.kind === "station" ? destination : undefined}
             desk={desk}
             busy={busy}
             save={act}

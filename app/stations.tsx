@@ -1,7 +1,7 @@
 "use client";
 import { ProofEditor, ProofDetails, readProof } from "./station-proof";
 import { TrackerImport } from "./tracker-import";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   CalendarClock,
@@ -44,6 +44,7 @@ import {
 type Props = {
   today: string;
   showDue: boolean;
+  initialRecord?: { station: string; topic?: string };
   desk: Desk;
   busy: boolean;
   save: (data?: Record<string, unknown>) => Promise<string | undefined>;
@@ -119,6 +120,7 @@ export function Stations({
   desk,
   today,
   showDue,
+  initialRecord,
   busy,
   save,
   clearError,
@@ -132,11 +134,11 @@ export function Stations({
   const [board, setBoard] = useState(showDue);
   const [scope, setScope] = useState(showDue ? "Due now" : "All records");
   const [lookup, setLookup] = useState("");
-  const [focus, setFocus] = useState("");
+  const [focus, setFocus] = useState(initialRecord?.topic ?? "");
   const [status, setStatus] = useState("");
   const [follow, setFollow] = useState("");
   const [checked, setChecked] = useState(false);
-  const [key, setKey] = useState(directory[0].station);
+  const [key, setKey] = useState(initialRecord?.station ?? directory[0].station);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -144,6 +146,13 @@ export function Stations({
   const [evidence, setEvidence] = useState<Entry["evidence"]>("None");
   const dialog = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!initialRecord) return;
+    const node = initialRecord.topic
+      ? document.getElementById("st-" + initialRecord.topic) : detail.current;
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: "center" });
+  }, [initialRecord]);
   const index = Math.max(
     0,
     directory.findIndex((s) => s.station === key),
@@ -436,6 +445,7 @@ export function Stations({
       <section
         className="station-detail"
         ref={detail}
+        tabIndex={-1}
         aria-label="Station details"
       >
         <div className="panel st-summary">

@@ -613,3 +613,14 @@ This documentation review uses the ANRVS-036 source at `223322d`. ANRVS-037 was 
 | Backup | A new manifest has version 2 and compares counts for the installed optional tables. Version 1 has narrower coverage. | `scripts/backup.mjs`, `tests/backup.test.mjs` |
 
 Use disposable data for checks that change records. Regular startup may run previously authorized schedules. Preview does not stop any other running worker.
+
+## ANRVS-039 Today on Overview
+
+Open **Overview → Today**. The date rolls over at midnight in India. The board uses the current workspace plus saved Facebook inbox and analytics snapshots. It does not mark comments as read, sync with a provider, send a reply or schedule a post. Use **Refresh** to reload the workspace. The header reports saved thread coverage. Missing or limited snapshots can exclude work. No schema or dependency changes are required.
+
+1. **Sensitive comments & corrections** shows flagged comments without quoting them. Own, hidden and ignored comments are excluded. Select **Comment** to focus the matching Page, post and comment in the existing inbox. **Use normal order** clears that selection. A linked correction is a record for reference, not an assertion that the correction is still pending.
+2. **Follow-ups & railway responses** lists overdue and due-today reminders from open records, oldest due first, plus open railway response claims. Check the source when the review is incomplete. **Record** opens the selected station topic. The latest revision of a topic counts once. A linked correction takes priority and keeps any due and response information in the first list.
+3. **Oldest reviews** orders items in review by their saved update time. Paused replies and replies without a visible saved comment are omitted. Open the item to see the usual review options. Existing role and author restrictions apply.
+4. **Station question** ranks stations by the fewest shared posts visible in the last 28 IST dates, then by today's plans, open work and last coverage. Saved Facebook posts use publication dates and station labels. Other shared Hub items use their last update as an estimate. A post linked in both places is counted once per station. **Next station** cycles through eligible questions. **Use idea** opens an editable Hindi draft for writers. Viewers can inspect the board without creating a draft.
+
+The question check uses station keys, normalized wording and topic rules. Open posts on the same topic block another suggestion. A match on today or the six preceding IST dates is skipped unless an open station record matching the question title has a newer, independently reviewed document. Surveys, petitions and field reports cannot lift this restriction. Use **View evidence** to inspect the record. Title and topic matching are conservative heuristics. Always check the source and public wording before sharing.

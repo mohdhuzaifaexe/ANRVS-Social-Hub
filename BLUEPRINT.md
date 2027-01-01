@@ -2,7 +2,7 @@
 
 **Decision** — One full-stack Next.js application for the Samiti. Keep the dashboard in English. Offer Hindi and Hinglish content, with English variants on request. Start each morning by deciding which railway issue deserves a follow-up, which comment needs an answer and what evidence the team can share.
 
-## Current local application (ANRVS-038 review of 036)
+## Current local application through ANRVS-039
 
 The original pilot supported manual sharing. The local application at `223322d` also supports Facebook Page reads, approved replies and posts, and explicitly confirmed schedules. A calendar plan alone cannot publish. Regular startup can run the scheduler for previously confirmed posts. Use `.\START.cmd --preview` for local review. It keeps Facebook requests and the local scheduler off, but database edits still persist and other workers are unaffected.
 
@@ -12,7 +12,7 @@ The Next.js App Router serves the dashboard. The Node.js handler at `app/api/hub
 
 | Ticket | Available locally | Remaining work or limit |
 | --- | --- | --- |
-| HUB-01 | The station directory uses stable keys. Calendar plans can reference a campaign and an assignee through `post_plans`. Overview includes station suggestions and follow-ups. | Combine the four Today queues (039). Link campaigns to multiple stations, station topics and comments (040). A plan assignee is separate from a designated reviewer (041). |
+| HUB-01 | The station directory uses stable keys. Calendar plans can reference a campaign and an assignee through `post_plans`. Overview has four [Today queues](README.md#anrvs-039-today-on-overview). | Link campaigns to multiple stations, station topics and comments (040). A plan assignee is separate from a designated reviewer (041). |
 | HUB-02 | Station revisions can record an issuer, page, excerpt, claim type and independent review. | A checked document only supports its specific claim. Review older answers when new evidence arrives (043). |
 | HUB-03 | Issues support an owner, dated reminders, status history, correction links and resolution proof. | A closed issue without a proof link is excluded from the weekly count of resolutions with proof. |
 | HUB-04 | Comments support assignment, private author checks, team moderation, contact masking, repeat warnings and Hindi suggestions. | Escalation and reusable team templates remain separate work (042). A missing author ID leaves identity unknown. |
@@ -21,13 +21,13 @@ The Next.js App Router serves the dashboard. The Node.js handler at `app/api/hub
 
 The four checks for the 036 baseline are in [README](README.md#anrvs-038-local-baseline). The 037 restore drill did not change application code.
 
-## Proposed Today queues and campaign links
+## Today queues and proposed campaign links
 
-Add a **Today** view with four queues, ordered by urgency.
+**Today** uses four queues in priority order. Named reviewer assignment and cross-record campaign links remain planned.
 
 1. Potential corrections and sensitive comments for a person to handle.
 2. Dated railway responses and overdue follow-ups requiring a source check.
-3. Drafts waiting on an assigned reviewer, oldest first.
+3. Drafts waiting for review, oldest first.
 4. A rotating public question for a station without recent coverage. Avoid repeats of the same topic for seven days unless there is new evidence. Show why a topic was chosen.
 
 Initial topic list for editorial planning only
@@ -43,7 +43,7 @@ Initial topic list for editorial planning only
 
 Keep Tanda–Basti and Tanda–Akbarpur–Katehari as separate campaigns. Allow a campaign to cover multiple stations. Keep the service restoration demand separate from freight infrastructure work. These examples make no claim about the current status of a project.
 
-**Example** — Someone asks when trains will start at Tanda. Link the comment to the passenger service campaign. Present the latest reviewed document with its date. If it discusses only a survey, propose a reply explaining what a survey means and leave the service date unspecified. Assign a follow-up to a named member. When a new notice arrives, flag the old reply for review.
+**Planned workflow** — Someone asks when trains will start at Tanda. Link the comment to the passenger service campaign. Present the latest reviewed document with its date. If it discusses only a survey, propose a reply explaining what a survey means and leave the service date unspecified. Assign a follow-up to a named member. When a new notice arrives, flag the old reply for review.
 
 **Evidence model** — Store claim type separately from verification status. A petition, field report, survey, sanctioned project, tender, work order and operating notice answer different questions. Show document date and verification date separately. A human should review conflicts, missing dates and obsolete sources. Keep corrections linked to the original posts.
 

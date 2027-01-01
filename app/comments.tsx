@@ -50,6 +50,7 @@ const format = new Intl.DateTimeFormat("en-IN", {
 const stamp = (date: string) => format.format(new Date(date)) + " IST";
 const clean = (s: string) => s.trim().normalize().toLowerCase();
 type Props = {
+  initialComment?: string;
   desk: Desk;
   busy: boolean;
   open: (i: Item) => void;
@@ -60,6 +61,7 @@ type Props = {
 };
 
 export function Comments({
+  initialComment,
   desk,
   busy,
   open,
@@ -182,10 +184,21 @@ export function Comments({
   }
   const stats = responseStats(scoped);
   const now = Date.now();
-  const visible = orderRows(
+  const ordered = orderRows(
     scoped.filter((r) => matches(r, filter, now)),
     order,
   );
+  // Bring the exact saved Page/post/comment into view even beyond the first 15.
+  const [pinned, pin] = useState(initialComment);
+  const highlighted = useRef<HTMLElement>(null);
+  const match = pinned && ordered.find(r => r.key === pinned && !r.comment.hidden && !r.ignored);
+  const visible = match ? [match, ...ordered.filter(r => r !== match)] : ordered;
+  const targetKey = match ? match.key : "";
+  useEffect(() => {
+    if (!targetKey) return;
+    highlighted.current?.focus({ preventScroll: true });
+    highlighted.current?.scrollIntoView({ block: "start" });
+  }, [targetKey]);
   const batches = replyBatches(scoped, mode, now);
   const total = batches.reduce((sum, b) => sum + b.commentIds.length, 0);
   const checking = working === "facebookCheckBatch";
@@ -960,6 +973,12 @@ export function Comments({
             the comment first, then the post if there is no match.
           </p>
         </details>
+        {pinned && (
+          <p role="status">
+            {match ? "Selected from Today" : "The selected comment is unavailable or outside these filters."}
+            {" "}<button className="text" onClick={() => pin(undefined)}>Use normal order</button>
+          </p>
+        )}
         {!visible.length && (
           <div className="fb-empty">
             {rows.length
@@ -985,8 +1004,10 @@ export function Comments({
           return (
             <article
               key={key}
+              ref={r === match ? highlighted : undefined}
+              tabIndex={r === match ? -1 : undefined}
               className={
-                "fb-comment" + (selectedKeys.includes(key) ? " br-picked" : "")
+                "fb-comment" + (r === match ? " td-target" : "") + (selectedKeys.includes(key) ? " br-picked" : "")
               }
             >
               <div className="fb-post-top">
