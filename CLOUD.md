@@ -172,3 +172,29 @@ eligible visible comment. Review before saving. No Instagram publishing or DM ac
 
 Account health shows saved state and expiry warnings within seven days. It never polls
 providers. Leave X reads disabled. Confirm provider eligibility, grants and quotas independently.
+
+### Batches 6 and 7
+
+Existing Batch 5 installations use the same schema, credentials and Gemini team budget. Keep
+the existing account connected. After deployment, sign in as admin and verify the following.
+
+1. In **Social accounts → Instagram**, click **Sync media** once to populate available like
+   and comment counts. **Load older posts** expands the window from 12 to 24, 36 and 48
+   when more results exist. The server starts from the latest posts each time and reads up
+   to five media pages. No provider cursor is stored. This window replaces the previous one.
+2. Select **Sync comments on this page** to refresh up to four posts in one operation. A
+   failed request preserves the previous group. For a timeout, check one post at a time.
+   Each check reads up to two pages and saves up to 24 visible top-level comments per post.
+3. Open **Overview → Combined inbox**. Filter or search recent saved comments. Facebook
+   review opens the existing tools. Instagram comments, analytics and drafts from this
+   inbox are admin-only. Other roles keep their existing Facebook workflow.
+4. For an eligible Instagram comment choose **Prepare reply** and a station. Open the
+   editor directly or request a Gemini suggestion in one of three styles. Each Gemini
+   attempt uses the existing shared daily limit. Only categories go to Google. A changed
+   saved comment or account revision requires another review. Check the original post
+   before saving a team draft. Instagram sharing remains manual.
+5. In **Analytics**, choose 7 days, 28 days or all saved media. Filters use the publication
+   date in IST. Counts reflect the latest media sync. A dash indicates missing data.
+   Saved comments come from independent checks. Totals can differ from Instagram's counts.
+   The overview shows warnings for known expirations within seven days. Facebook relies on
+   the optional manually configured expiry date. No background sync or reminders run.

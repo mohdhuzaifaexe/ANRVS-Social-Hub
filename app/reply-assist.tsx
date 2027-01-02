@@ -6,6 +6,7 @@ import type { Assistance, AssistInput } from "../lib/reply-assist";
 type Props = {
   draft: Pick<Draft, "station" | "platform" | "incoming" | "facebook_comment" | "body">;
   style: AssistInput["style"];
+  instagram?: AssistInput["instagram"];
   mode: "off" | AssistInput["mode"];
   issues?: string[];
   busy: boolean;
@@ -13,7 +14,7 @@ type Props = {
   apply: (body: string) => void;
 };
 
-export function ReplyAssist({ draft, style, mode, issues, busy, blocked, apply }: Props) {
+export function ReplyAssist({ draft, instagram, style, mode, issues, busy, blocked, apply }: Props) {
   const [reply, setReply] = useState<Assistance>();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -42,6 +43,7 @@ export function ReplyAssist({ draft, style, mode, issues, busy, blocked, apply }
           platform,
           incoming,
           linked: facebook_comment || undefined,
+          instagram,
           style,
         }),
         signal: controller.signal,

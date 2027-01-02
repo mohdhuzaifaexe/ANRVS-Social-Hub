@@ -52,6 +52,8 @@ const sample: IGSource = {
           {
             id: parent + "1",
             owner: { id: parent },
+            like_count: 8,
+            comments_count: 2,
             media_type: "IMAGE",
             timestamp,
             caption:
@@ -62,6 +64,8 @@ const sample: IGSource = {
           {
             id: parent + "2",
             owner: { id: parent },
+            like_count: 0,
+            comments_count: 2,
             media_type: "CAROUSEL_ALBUM",
             timestamp,
             caption: "सर्वे और निर्माण की मंज़ूरी अलग चरण हैं। आधिकारिक सूचना ज़रूर जाँचें।",
@@ -127,7 +131,9 @@ export async function instagram(
       !(await c.query("SELECT to_regclass('public.instagram_connection') AS name")).rows[0]?.name
     )
       return { mode: "off", revision: 1, snapshot: null };
-    const sql = "SELECT revision,snapshot,secret FROM instagram_connection WHERE slot=1";
+    const sql = input
+      ? "SELECT revision,snapshot,secret FROM instagram_connection WHERE slot=1"
+      : "SELECT revision,snapshot FROM instagram_connection WHERE slot=1";
     const saved = await c.query(sql + (input ? " FOR UPDATE" : ""));
     row = saved.rows[0];
     if (!row) throw new InstagramError("Run local database setup first.", 503);

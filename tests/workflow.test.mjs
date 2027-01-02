@@ -280,15 +280,22 @@ test(
       await call(admin, { action: "xPublish", mode: "off", revision: 1 }, 400);
     });
     await t.test("Instagram reads require admin access, stay off by default and never accept a publish action",async()=>{
-      const status=(cookie)=>fetch(base+"/api/hub?instagram=1",{headers:{cookie}});
+      const status=(cookie,section="1")=>fetch(base+"/api/hub?instagram="+section,{headers:{cookie}});
       assert.equal((await status("")).status,401);
       for(const cookie of [viewer,creator,reviewer]) {
         assert.equal((await status(cookie)).status,403);
-        await call(cookie,{action:"instagramFind",revision:1,mode:"off"},403);
+        for (const section of ["inbox","report","revision"]) {
+          assert.equal((await status(cookie,section)).status,403);
+        }
+        for (const action of ["instagramFind","instagramOlder","instagramBatch"]) {
+          await call(cookie,{action,revision:1,mode:"off"},403);
+        }
       }
       const result=await status(admin);
       assert.match(result.headers.get("cache-control"),/no-store/);
       assert.deepEqual(await result.json(),{mode:"off",revision:1,snapshot:null});
+      assert.deepEqual(await (await status(admin,"report")).json(), {ig:null, posts:null, accounts:[]});
+      assert.deepEqual(await (await status(admin,"revision")).json(), {mode:"off",revision:1});
       await call(admin,{action:"instagramFind",revision:1,mode:"off"},403);
       await call(admin,{action:"instagramPublish",revision:1,mode:"off"},400);
       await call(admin,{action:"instagramFind",revision:1,mode:"sample"},409);

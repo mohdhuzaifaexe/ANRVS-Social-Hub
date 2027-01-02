@@ -214,3 +214,87 @@ test("hidden duplicates never resurface or copy across Instagram threads", async
   f.pages["801/comments"] = { data: [{ ...f.msg, id: "901", media: { id: "801" } }] };
   await assert.rejects(f.run(full, { ...comments, mediaId: "801", revision: 4 }), /incomplete/);
 });
+
+test("older windows recheck ownership, keep matching checks, hide cursors and stop at 48", async () => {
+  const f = fixture();
+  const row = await f.connect();
+  const read = f.source.read;
+  const seen = [];
+  f.source.read = async (path, fields, token, deadline, after) => {
+    if (path !== "700/media") return read(path, fields, token, deadline, after);
+    assert.match(fields, /like_count,comments_count/);
+    const n = after ? Number(after.slice(1)) : 0;
+    seen.push(n);
+    return {
+      data: Array.from({ length: 12 }, (_, i) => ({
+        ...f.post,
+        id: String(800 + 12 * n + i),
+        like_count: i === 0 ? 0 : -1,
+        comments_count: i === 1 ? 2 : null,
+      })),
+      paging: { next: "https://example.org/secret", cursors: { after: "c" + (n + 1) } },
+    };
+  };
+  const media = (await f.run(row, sync)).next;
+  assert.equal(media.snapshot.media.length, 12);
+  assert.equal(media.snapshot.media[0].likes, 0);
+  assert.equal(media.snapshot.media[1].likes, null);
+  assert.equal(media.snapshot.media[1].reported, 2);
+  const old = (await f.run(media, comments)).next;
+  let current = {
+    ...old,
+    snapshot: { ...old.snapshot, windowSize: undefined, moreMedia: undefined },
+  };
+  const extend = () =>
+    f.run(current, { ...target, revision: current.revision, action: "instagramOlder" });
+  for (const size of [24, 36, 48]) {
+    seen.length = 0;
+    current = (await extend()).next;
+    assert.equal(current.snapshot.media.length, size);
+    assert.equal(current.snapshot.media[0].comments.length, 2);
+    assert.equal(seen.length, size / 12 + 1);
+    assert.ok(!JSON.stringify(current.snapshot).includes("example.org"));
+  }
+  const before = f.calls.length;
+  await assert.rejects(extend(), /changed/);
+  assert.equal(before, f.calls.length);
+  const refreshed = (await f.run(current, { ...sync, revision: current.revision })).next;
+  assert.equal(refreshed.snapshot.media.length, 48);
+});
+
+test("Instagram bulk sync checks every target before reading and commits all or none", async () => {
+  const f = fixture();
+  f.pages["700/media"].data.push({ ...f.post, id: "801" }, { ...f.post, id: "802" });
+  const media = (await f.run(await f.connect(), sync)).next;
+  const batch = {
+    action: "instagramBatch",
+    ...target,
+    revision: 3,
+    mediaIds: ["800", "801", "802"],
+  };
+  const before = f.calls.length;
+  for (const mediaIds of [[], ["800", "800"], ["801", "777"], ["800", "801", "802", "803", "804"]])
+    await assert.rejects(f.run(media, { ...batch, mediaIds }));
+  await assert.rejects(f.run(media, { ...batch, revision: 2 }));
+  await assert.rejects(f.run(media, { ...batch, token: "bad" }));
+  assert.equal(f.calls.length, before);
+  const original = JSON.stringify(media);
+  f.pages["801/comments"] = graphError(429);
+  f.pages["802/comments"] = { data: [] };
+  await assert.rejects(f.run(media, batch), /rate limit/);
+  assert.equal(f.calls.at(-1)[0], "801/comments");
+  assert.equal(JSON.stringify(media), original);
+  f.pages["801/comments"] = { data: [{ ...f.msg, media: { id: "801" } }] };
+  await assert.rejects(f.run(media, batch), /incomplete/);
+  f.pages["801/comments"].data[0].id = "950";
+  const full = (await f.run(media, batch)).next;
+  assert.equal(full.revision, 4);
+  assert.deepEqual(
+    full.snapshot.media.map((p) => p.comments.length),
+    [2, 1, 0],
+  );
+  assert.ok(full.snapshot.media.every((p) => !!p.checked));
+  assert.equal(JSON.stringify(media), original);
+  f.grant.scopes.pop();
+  await assert.rejects(f.run(full, { ...batch, revision: 4 }), /changed/);
+});

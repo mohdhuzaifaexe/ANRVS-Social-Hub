@@ -34,6 +34,10 @@ export const assistRequest = z.strictObject({
   style,
   platform: z.enum(["Facebook", "Instagram", "X"]),
   mode: z.enum(["sample", "ollama", "gemini"]),
+  instagram: z.strictObject({
+    revision: z.number().int().positive(),
+    key: z.string().regex(/^ig:\d{1,32}:\d{1,32}:\d{1,32}$/),
+  }).optional(),
   linked: z
     .string()
     .regex(/^\d{1,32}:\d{1,32}(?:_\d{1,32})?:\d{1,32}(?:_\d{1,32})?$/)

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, ExternalLink, RefreshCw } from "lucide-react";
 import type { Desk, Item, Draft } from "../lib/desk";
+import { canDraftIG } from "../lib/social-view";
 import type { IGView } from "../lib/instagram";
 
 function date(value: string | number) {
@@ -107,15 +108,20 @@ export function Instagram({
   const [pending, setPending] = useState(false);
   const [remove, setRemove] = useState(false);
   const active = useRef(false);
+  const [page, move] = useState(0);
+  const [notice, notify] = useState("");
+  const version = useRef(0);
   const approved = desk.items.filter(
     (i) => i.platform === "Instagram" && i.kind === "Post" && i.state === "Approved",
   );
   useEffect(() => {
     let ignore = false;
+    const id = ++version.current;
+    if (active.current) return;
     if (admin)
       request()
         .then((r) => {
-          if (!ignore) {
+          if (!ignore && version.current === id) {
             setView(r);
             setError("");
             pick("");
@@ -123,7 +129,7 @@ export function Instagram({
           }
         })
         .catch((e) => {
-          if (!ignore) setError(e.message);
+          if (!ignore && version.current === id) setError(e.message);
         });
     return () => {
       ignore = true;
@@ -134,9 +140,18 @@ export function Instagram({
   const demo = view?.mode === "sample";
   const off = view?.mode === "off";
   const locked = pending || busy;
+  const size = 4;
+  const media = saved?.media ?? [];
+  const index = Math.max(0, Math.min(page, Math.ceil(media.length / size) - 1));
+  const start = index * size;
+  const group = media.slice(start, start + size);
+  const windowSize = saved?.windowSize ?? 12;
+  const canExtend = (saved?.moreMedia ?? (saved?.limited && media.length === 12)) && windowSize < 48;
   async function act(action: string, extra: Record<string, unknown> = {}) {
     if (active.current || busy) return;
     active.current = true;
+    version.current++;
+    notify("");
     setPending(true);
     setError("");
     try {
@@ -152,6 +167,16 @@ export function Instagram({
           : undefined,
       );
       setView(v);
+      if (action === "instagramBatch")
+        notify("Updated comments for " + group.length + (group.length === 1 ? " post." : " posts.") + " Check each post for coverage.");
+      if (action === "instagramOlder") {
+        const count = v.snapshot?.media.length ?? 0;
+        move(count > media.length ? Math.floor(media.length / size) : 0);
+        notify(count + " recent posts loaded. The list starts with the newest post.");
+      } else if (action !== "instagramComments" && action !== "instagramBatch") {
+        move(0);
+        setStation("");
+      }
       setRemove(false);
       pick("");
     } catch (e) {
@@ -268,6 +293,8 @@ export function Instagram({
                   Access until {date(saved.expires)} ·{" "}
                   {saved.synced ? "Last media sync " + date(saved.synced) : "No media sync yet"}
                 </small>
+                {saved.expires > Date.now() && saved.expires - Date.now() <= 7 * 86400000 &&
+                  <small className="cloud-warn">Access expires within seven days. Plan a reconnection before {date(saved.expires)}.</small>}
                 {saved.expires <= Date.now() && <p role="alert">Access expired. Update the server credential and reconnect. Disconnecting clears this snapshot.</p>}
                 {!saved.allowed && <p>Comment permission missing. Check comments in Instagram.</p>}
                 {remove ? (
@@ -310,13 +337,29 @@ export function Instagram({
                 )}
               </div>
               {saved.synced && (
-                <small>
-                  {saved.media.length} media items ·{" "}
-                  {saved.limited ? "Limited results" : "Recent snapshot"} · Up to 12 posts and 24
-                  comments per post
-                </small>
+                <div className="sv-stack">
+                  <div className="sv-bar">
+                    <strong aria-live="polite">{media.length ? (start + 1) + "–" + (start + group.length) + " of " : ""}{media.length} posts</strong>
+                    <div className="sv-actions">
+                      <button disabled={locked || !index} onClick={()=>move(index-1)}>Previous</button>
+                      <button disabled={locked || start + size >= media.length} onClick={()=>move(index+1)}>Next</button>
+                      {canExtend && <button disabled={locked || off || remove || saved.expires <= Date.now()}
+                        onClick={()=>act("instagramOlder")}>Load older posts</button>}
+                    </div>
+                  </div>
+                  <small>{saved.limited ? "Limited results" : "Recent snapshot"} · Up to {windowSize} posts and 24 comments per post.
+                    {canExtend && " Load older posts expands the window by 12, up to 48."}</small>
+                  {saved.allowed && group.length > 0 && <div className="sv-actions">
+                    <button disabled={locked || off || remove || saved.expires <= Date.now()}
+                      onClick={()=>act("instagramBatch",{mediaIds:group.map(m=>m.id)})}>
+                      <RefreshCw/> Sync comments on this page ({group.length})
+                    </button>
+                    <small>{group.filter(m=>m.checked).length} of {group.length} checked · All posts on this page update together.</small>
+                  </div>}
+                  {notice && <small role="status">{notice}</small>}
+                </div>
               )}
-              {desk.hosted && !off && saved.media.some(m=>m.comments?.length) && (
+              {desk.hosted && !off && saved.allowed && saved.expires > Date.now() && saved.media.some(m=>m.comments?.length) && (
                 <label>Station for Instagram replies
                   <select value={station} onChange={e=>setStation(e.target.value)}>
                     <option value="">Choose a station</option>
@@ -327,14 +370,14 @@ export function Instagram({
               )}
               {saved.media.length > 0 && (
                 <div className="ig-grid">
-                  {saved.media.map((m, i) => (
+                  {group.map((m, i) => (
                     <article className="ig-card" key={m.id}>
                       {demo ? (
                         <SampleArt second={i === 1} />
                       ) : m.thumb ? (
                         <img className="ig-art" alt="Instagram media preview" src={m.thumb} />
                       ) : (
-                        <div className="ig-missing">Thumbnail unavailable</div>
+                        <div className="ig-missing">{start ? "Open Instagram for the preview" : "Thumbnail unavailable"}</div>
                       )}
                       <div className="ig-body">
                         <small>
@@ -347,6 +390,7 @@ export function Instagram({
                                 : "Unsupported media"}{" "}
                           · {date(m.date)}
                         </small>
+                        <small>{m.likes ?? "—"} likes · {m.reported ?? "—"} comments on Instagram</small>
                         <p dir="auto">{m.caption || "No caption"}</p>
                         {m.link && (
                           <a href={m.link} target="_blank" rel="noreferrer">
@@ -363,13 +407,13 @@ export function Instagram({
                         )}
                         {m.comments && (
                           <div className="ig-comments">
-                            <strong>{m.comments.length} comments</strong>
+                            <strong>{m.comments.length} saved comments{m.partial && " · Partial"}</strong>
                             {m.checked && <small>Checked {date(m.checked)}</small>}
                             {m.comments.map((c) => (
                               <div key={c.id}>
                                 <p dir="auto">{c.text || "No text"}</p>
                                 <small>{date(c.date)}</small>
-                                {desk.hosted && !off && c.text && c.text !== "[Private details or link hidden]" && Array.from(c.text).length < 500 && (
+                                {desk.hosted && !off && saved.allowed && saved.expires > Date.now() && canDraftIG(c.text) && (
                                   <button type="button" disabled={locked || remove || !station}
                                     onClick={()=>compose({kind:"Reply",platform:"Instagram",station,category:"Feedback",
                                       title:"Instagram feedback",incoming:c.text,source:"",body:""})}>

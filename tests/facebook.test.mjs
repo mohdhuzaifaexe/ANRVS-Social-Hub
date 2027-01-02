@@ -1725,7 +1725,12 @@ test("reply checks distinguish complete negatives, missing actors, page limits a
     const check = db.row.comment_threads[original.id].comments[0].replyCheck;
     assert.equal(check.found, !!matched);
     assert.equal(check.complete, !incomplete && !matched);
-    assert.doesNotMatch(JSON.stringify(check), /never follow|888/);
+    // An ISO timestamp may legitimately end in .888Z. Only the three public fields may survive.
+    assert.deepEqual(check, {
+      checked: new Date(check.checked).toISOString(),
+      found: !!matched,
+      complete: !incomplete && !matched,
+    });
   }
 });
 test("denied and rate limited batches stop without replacing the last good check", async () => {

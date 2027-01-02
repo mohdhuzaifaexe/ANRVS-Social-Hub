@@ -7,6 +7,7 @@ import { cloudCommand, pageSettings, health, usage } from "../../../lib/cloud-so
 import { prepare } from "../../../lib/reply-context";
 import { XError, xAccount } from "../../../lib/x-account";
 import { instagram } from "../../../lib/instagram-store";
+import { canDraftIG, reportFor } from "../../../lib/social-view";
 import { InstagramError } from "../../../lib/instagram";
 import { sessionOptions } from "../../../lib/session.mjs";
 import { retentionPreview } from "../../../lib/retention";
@@ -459,8 +460,25 @@ export async function GET(req: NextRequest) {
       });
     }
     if (req.nextUrl.searchParams.has("xAccount")) return json(await xRequest(req,c,me));
-    if (req.nextUrl.searchParams.has("instagram"))
-      return json(await instagramRequest(req,c,me));
+    if (req.nextUrl.searchParams.has("instagram")) {
+      const view = await instagramRequest(req,c,me);
+      const section = req.nextUrl.searchParams.get("instagram");
+      if (section === "revision")
+        return json({revision: view.revision, account: view.snapshot?.allowed && view.snapshot.expires > Date.now()
+          ? view.snapshot.account.id : undefined, mode: view.mode});
+      if (section === "report") {
+        const feed = await c.query("SELECT jsonb_array_length(feed) AS posts FROM facebook_connection WHERE slot=1 AND page_id IS NOT NULL AND revision::text=$1", [req.nextUrl.searchParams.get("revision")]);
+        return json({
+          ig: reportFor(view),
+          posts: feed.rows[0]?.posts ?? null,
+          accounts: cloud ? await health(c, Date.now()) : [],
+        });
+      }
+      if (section === "inbox" && view.snapshot)
+        return json({ ...view, snapshot: { ...view.snapshot,
+          media: view.snapshot.media.map(m => ({ ...m, thumb: null })) } });
+      return json(view);
+    }
     const days = req.nextUrl.searchParams.getAll("retentionDays");
     if (days.length) {
       if (me.role !== "Admin") throw new Problem("Admin access required.", 403);
@@ -766,6 +784,21 @@ async function assist(req: NextRequest, raw: unknown) {
     return json({ error: "Use the local 127.0.0.1 workspace for reply assistance." }, 403);
   const settings = config();
   const input = assistRequest.safeParse(raw);
+  // Recheck a saved Instagram source before reserving quota and again after inference.
+  async function verifyIG(c: PoolClient, me: Member) {
+    if (!input.success || !input.data.instagram) return;
+    const {instagram: ref, incoming, platform, linked} = input.data;
+    if (!cloud || me.role !== "Admin" || platform !== "Instagram" || linked)
+      throw new Problem("Instagram assistance unavailable.", 403);
+    const view = await instagramRequest(req, c, me);
+    const [, account, post, id] = ref.key.split(":");
+    const saved = view.snapshot;
+    const comment = saved?.media.find(m => m.id === post)?.comments?.find(x => x.id === id);
+    if (view.mode !== "live" || view.revision !== ref.revision || !saved?.allowed ||
+        saved.account.id !== account || saved.expires <= Date.now() ||
+        !comment || comment.text !== incoming || !canDraftIG(incoming))
+      throw new Problem("Instagram changed. Refresh and check the original comment.", 409);
+  }
   const state: { plan?: Plan; actor?: number; remaining?: number } = {};
   const first = await db(async (c) => {
     const me = await current(req, c);
@@ -775,6 +808,7 @@ async function assist(req: NextRequest, raw: unknown) {
       throw new Problem("Check the station, comment and assistance mode. Limit 1,200 characters.");
     const today = indiaDay(Date.now());
     state.actor = me.id;
+    await verifyIG(c, me);
     state.plan = await prepare(c, input.data, today);
     if (settings.mode === "gemini")
       state.remaining = await reserveGemini(c, settings.limit, today);
@@ -801,6 +835,7 @@ async function assist(req: NextRequest, raw: unknown) {
   return db(async (c) => {
     const me = await current(req, c);
     if (me.id !== state.actor || me.role === "Viewer") throw new Problem("Access changed.", 403);
+    await verifyIG(c, me);
     const fresh = await prepare(c, input.data, indiaDay(Date.now()));
     if (JSON.stringify(fresh) !== JSON.stringify(state.plan))
       throw new Problem("Station evidence changed. Check it before asking again.", 409);

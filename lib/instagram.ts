@@ -37,6 +37,9 @@ type Media = {
   date: string;
   link: string | null;
   thumb: string | null;
+  likes?: number | null;
+  reported?: number | null;
+  partial?: boolean;
   comments: Comment[] | null;
   checked: string | null;
 };
@@ -47,6 +50,9 @@ export type IGSnapshot = {
   media: Media[];
   synced: string | null;
   limited: boolean;
+  windowSize?: number;
+  moreMedia?: boolean;
+  mediaPartial?: boolean;
 };
 export type IGRow = { revision: number; snapshot: IGSnapshot | null; secret: Buffer | null };
 export type IGChoice = Account & {
@@ -179,18 +185,25 @@ const pageSchema = z.object({
     })
     .optional(),
 });
-async function pages(read: Reader, path: string, fields: string, token: string, deadline: number) {
+async function pages(
+  read: Reader,
+  path: string,
+  fields: string,
+  token: string,
+  deadline: number,
+  maxPages = 2,
+) {
   const rows: unknown[] = [];
   let after: string | undefined;
   const seen = new Set<string>();
-  for (let n = 0; n < 2; n++) {
+  for (let n = 0; n < maxPages; n++) {
     end(deadline);
     const page = pageSchema.safeParse(await read(path, fields, token, deadline, after));
     if (!page.success) throw invalid();
     rows.push(...page.data.data);
     if (!page.data.paging?.next) return { rows, limited: false };
     after = page.data.paging.cursors?.after;
-    if (!after || seen.has(after)) break;
+    if (!after || seen.has(after)) return { rows, limited: true, stalled: true };
     seen.add(after);
   }
   return { rows, limited: true };
@@ -312,7 +325,10 @@ function clean(text: string, token: string) {
   return Array.from(text.trim()).slice(0, 500).join("");
 }
 const date = z.string().refine((x) => Number.isFinite(Date.parse(x)));
+const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().catch(null);
 const asset = z.object({
+  like_count: count,
+  comments_count: count,
   id,
   owner: z.object({ id }),
   media_type: z.string(),
@@ -343,6 +359,18 @@ const actions = z.discriminatedUnion("action", [
     })
     .strict(),
   z.object({ ...target, action: z.literal("instagramSync") }).strict(),
+  z.object({ ...target, action: z.literal("instagramOlder") }).strict(),
+  z
+    .object({
+      ...target,
+      action: z.literal("instagramBatch"),
+      mediaIds: z
+        .array(id)
+        .min(1)
+        .max(4)
+        .refine((ids) => new Set(ids).size === ids.length),
+    })
+    .strict(),
   z.object({ ...target, action: z.literal("instagramComments"), mediaId: id }).strict(),
   z
     .object({ ...target, action: z.literal("instagramDisconnect"), confirm: z.literal(true) })
@@ -407,17 +435,27 @@ export async function instagramStep(
   }
   if (!saved || !row.secret || input.accountId !== saved.account.id) throw changed();
   if (saved.expires <= Date.now()) throw denied();
+  const mediaIds =
+    input.action === "instagramComments"
+      ? [input.mediaId]
+      : input.action === "instagramBatch"
+        ? input.mediaIds
+        : [];
   if (
-    input.action === "instagramComments" &&
-    (!saved.allowed || !saved.media.some((m) => m.id === input.mediaId))
+    mediaIds.length &&
+    (!saved.allowed || mediaIds.some((id) => !saved.media.some((m) => m.id === id)))
   )
+    throw changed();
+  const size = saved.windowSize ?? 12;
+  const older = input.action === "instagramOlder";
+  if (older && (size >= 48 || !(saved.moreMedia ?? (saved.limited && saved.media.length === 12))))
     throw changed();
   const token = unlock(source.key, saved.account, row.secret);
   const access = await discover(
     source,
     token,
     deadline,
-    input.action === "instagramComments" ? saved.account.page : undefined,
+    mediaIds.length ? saved.account.page : undefined,
   );
   const { expires, allowed } = access;
   if (
@@ -432,14 +470,18 @@ export async function instagramStep(
     throw changed();
   const now = new Date().toISOString();
   const snapshot: IGSnapshot = { ...saved, allowed, expires };
-  if (input.action === "instagramSync") {
+  if (!mediaIds.length) {
+    // Re-read a bounded window. Provider cursors and paging links never leave this request.
+    const limit = older ? size + 12 : size;
     const result = await pages(
       source.read,
       saved.account.id + "/media",
-      "id,owner,media_type,caption,timestamp,permalink,media_url,thumbnail_url",
+      "id,owner,media_type,caption,timestamp,permalink,media_url,thumbnail_url,like_count,comments_count",
       token,
       deadline,
+      limit / 12 + 1,
     );
+    if (result.stalled && (older || saved.media.length > result.rows.length)) throw invalid();
     const unique = new Map<string, Media>();
     let limited = result.limited;
     for (const value of result.rows) {
@@ -447,7 +489,7 @@ export async function instagramStep(
       if (!checked.success || checked.data.owner.id !== saved.account.id) throw invalid();
       const m = checked.data;
       if (unique.has(m.id)) continue;
-      if (unique.size >= 12) {
+      if (unique.size >= limit) {
         limited = true;
         continue;
       }
@@ -472,57 +514,69 @@ export async function instagramStep(
         id: m.id,
         type,
         link,
+        likes: m.like_count,
+        reported: m.comments_count,
+        partial: prior?.partial ?? (prior?.checked ? saved.limited : false),
         date: new Date(m.timestamp).toISOString(),
         caption: clean(m.caption ?? "", token),
-        thumb: thumb ?? prior?.thumb ?? null,
+        thumb: unique.size < 4 ? (thumb ?? prior?.thumb ?? null) : null,
         comments: prior?.comments ?? null,
         checked: prior?.checked ?? null,
       });
     }
+    if (result.limited && unique.size < saved.media.length) throw invalid();
     snapshot.media = [...unique.values()];
     snapshot.synced = now;
-    snapshot.limited = limited;
+    snapshot.windowSize = limit;
+    snapshot.moreMedia = limited && !result.stalled;
+    snapshot.mediaPartial = limited;
+    snapshot.limited = limited || snapshot.media.some((m) => m.partial);
   } else {
     const pageToken = access.pageToken;
     if (!pageToken || pageToken === token) throw denied();
-    const result = await pages(
-      source.read,
-      input.mediaId + "/comments",
-      "id,text,timestamp,hidden,media",
-      pageToken,
-      deadline,
-    );
-    const unique = new Map<string, Comment>();
-    const hidden = new Set<string>();
-    for (const value of result.rows) {
-      const checked = comment.safeParse(value);
-      if (!checked.success || checked.data.media.id !== input.mediaId) throw invalid();
-      const c = checked.data;
-      if (
-        saved.media.some(
-          (other) => other.id !== input.mediaId && other.comments?.some((old) => old.id === c.id),
+    // Collect all requested threads before persisting a single revision.
+    // A rejection on any post leaves the entire prior snapshot intact.
+    for (const mediaId of mediaIds) {
+      const result = await pages(
+        source.read,
+        mediaId + "/comments",
+        "id,text,timestamp,hidden,media",
+        pageToken,
+        deadline,
+      );
+      const unique = new Map<string, Comment>();
+      const hidden = new Set<string>();
+      for (const value of result.rows) {
+        const checked = comment.safeParse(value);
+        if (!checked.success || checked.data.media.id !== mediaId) throw invalid();
+        const c = checked.data;
+        if (
+          snapshot.media.some(
+            (other) => other.id !== mediaId && other.comments?.some((old) => old.id === c.id),
+          )
         )
-      )
-        throw invalid();
-      if (c.hidden) {
-        hidden.add(c.id);
-        unique.delete(c.id);
-        continue;
+          throw invalid();
+        if (c.hidden) {
+          hidden.add(c.id);
+          unique.delete(c.id);
+          continue;
+        }
+        if (!hidden.has(c.id) && !unique.has(c.id))
+          unique.set(c.id, {
+            id: c.id,
+            text: c.text.includes(pageToken)
+              ? "[Private details or link hidden]"
+              : clean(c.text, token),
+            date: new Date(c.timestamp).toISOString(),
+          });
       }
-      if (!hidden.has(c.id) && !unique.has(c.id))
-        unique.set(c.id, {
-          id: c.id,
-          text: c.text.includes(pageToken)
-            ? "[Private details or link hidden]"
-            : clean(c.text, token),
-          date: new Date(c.timestamp).toISOString(),
-        });
+      const comments = [...unique.values()].slice(0, 24);
+      const partial = result.limited || unique.size > 24;
+      snapshot.media = snapshot.media.map((m) =>
+        m.id === mediaId ? { ...m, comments, checked: now, partial } : m,
+      );
     }
-    const comments = [...unique.values()].slice(0, 24);
-    snapshot.media = saved.media.map((m) =>
-      m.id === input.mediaId ? { ...m, comments, checked: now } : m,
-    );
-    snapshot.limited ||= result.limited || unique.size > 24;
+    snapshot.limited = (saved.mediaPartial ?? saved.limited) || snapshot.media.some((m) => m.partial);
   }
   end(deadline);
   if (expires <= Date.now()) throw denied();

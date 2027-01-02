@@ -27,6 +27,7 @@ import { FacebookDelivery } from "./facebook-delivery";
 import { Analytics } from "./analytics";
 import { Today } from "./today";
 import type { Target } from "../lib/today";
+import { SocialReport } from "./social-view";
 import { Comments } from "./comments";
 import { Accounts } from "./accounts";
 import { Team } from "./team";
@@ -793,6 +794,7 @@ export default function Home() {
         {!open && alert}
         {page === 0 && (
           <>
+            {me.role === "Admin" && <SocialReport desk={desk} now={now} go={go} />}
             <Today
               key={me.id}
               desk={desk}
@@ -1021,6 +1023,8 @@ export default function Home() {
             save={act}
           />
         ) : page === 11 ? (
+          <>
+          {me.role === "Admin" && <SocialReport desk={desk} now={now} go={go} details />}
           <Analytics
             now={now}
             compose={setDraft}
@@ -1044,6 +1048,7 @@ export default function Home() {
               revision: desk.facebook.revision,
             })}
           />
+          </>
         ) : page === 10 ? (
           <Accounts
             comments={() => go(12)}

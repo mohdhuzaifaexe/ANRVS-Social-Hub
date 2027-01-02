@@ -11,6 +11,7 @@ import {
   Inbox,
 } from "lucide-react";
 import { blocked, labels, privateReply } from "../lib/moderation.mjs";
+import { CombinedInbox } from "./social-view";
 import { ReplyBatch } from "./reply-batch";
 import { FacebookInbox } from "./facebook-inbox";
 import { analyzeComment } from "../lib/assistant";
@@ -77,6 +78,7 @@ export function Comments({
   const localAdmin = local && desk.me.role === "Admin";
   const canSync = localAdmin && !desk.preview;
   const manager = localAdmin || (local && desk.me.role === "Reviewer");
+  const [combined, showCombined] = useState(!initialComment);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loadError, fail] = useState(false);
   const [error, setError] = useState("");
@@ -109,6 +111,7 @@ export function Comments({
   );
   useEffect(() => {
     const controller = new AbortController();
+    setSnapshot(undefined);
     if (fb.page_id && fb.synced) {
       fail(false);
       fetch("/api/hub?facebookInbox=" + fb.revision, {
@@ -478,9 +481,30 @@ export function Comments({
       facebook_comment: r.key,
     });
   }
+  if (desk.me.role === "Admin" && combined)
+    return <CombinedInbox desk={desk} busy={locked} compose={compose} accounts={accounts}
+      rows={fb.page_id && fb.synced && !loadError ? rows : []}
+      facebookState={!fb.page_id || !fb.synced ? "Sync the Facebook feed in Social accounts." :
+        loadError ? "Facebook inbox unavailable. Refresh the workspace." : !snapshot ? "Loading Facebook…" : ""}
+      facebook={(key) => {
+        if (key) {
+          setCampaign(0);
+          choose("All");
+          locate("*");
+          assignFilter("*");
+          pick("*");
+          search("");
+          changeAuthors("All authors");
+        }
+        pin(key);
+        showCombined(false);
+      }} />;
+  const back = desk.me.role === "Admin" && <button className="text" disabled={locked}
+    onClick={() => {pin(undefined);showCombined(true)}}>← Combined inbox</button>;
   if (!fb.page_id || !fb.synced)
     return (
       <section className="panel fb-empty">
+        {back}
         <h2>Facebook comments</h2>
         <p>
           Connect your Facebook Page and sync the feed in Social accounts first.
@@ -491,6 +515,7 @@ export function Comments({
   if (loadError)
     return (
       <section className="panel fb-empty" role="alert">
+        {back}
         Could not open the latest inbox. Refresh the workspace.
         <button onClick={() => refresh(retry + 1)}>Retry</button>
       </section>
@@ -519,6 +544,7 @@ export function Comments({
     );
   return (
     <div className="ci fb-inbox">
+      {back}
       <section className="panel ci-header">
         <div className="fb-feed-top">
           <div>
