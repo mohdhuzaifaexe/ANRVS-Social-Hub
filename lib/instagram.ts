@@ -358,6 +358,14 @@ const actions = z.discriminatedUnion("action", [
       until: z.number().int(),
     })
     .strict(),
+  z.object({ ...target, action: z.literal("instagramPreviewRenewal") }).strict(),
+  z.object({
+    ...target,
+    action: z.literal("instagramRenew"),
+    proof: z.string().length(64),
+    until: z.number().int(),
+    confirm: z.literal(true),
+  }).strict(),
   z.object({ ...target, action: z.literal("instagramSync") }).strict(),
   z.object({ ...target, action: z.literal("instagramOlder") }).strict(),
   z
@@ -434,6 +442,42 @@ export async function instagramStep(
     };
   }
   if (!saved || !row.secret || input.accountId !== saved.account.id) throw changed();
+  // Check the replacement independently of the old expiry. No sync or disconnect is needed.
+  if (input.action === "instagramPreviewRenewal" || input.action === "instagramRenew") {
+    if (input.action === "instagramRenew" && input.until <= Date.now()) throw changed();
+    const token = source.token;
+    if (!token)
+      throw new InstagramError("Set ANRVS_IG_USER_TOKEN on the server and redeploy first.", 403);
+    if (unlock(source.key, saved.account, row.secret) === token)
+      throw new InstagramError("This token is already saved. Use a fresh Facebook user token.");
+    const access = await discover(source, token, deadline);
+    end(deadline);
+    const { expires, allowed } = access;
+    const account = access.accounts.find(a => a.id === saved.account.id && a.page === saved.account.page);
+    if (!account || account.username !== saved.account.username)
+      throw new InstagramError("The Instagram account or linked Page does not match. Nothing changed.");
+    if (saved.allowed && !allowed)
+      throw new InstagramError("Restore Instagram comment permission before renewing.", 403);
+    if (expires <= Date.now() || expires <= saved.expires)
+      throw new InstagramError("Use a valid token with a later access expiry.");
+    if (input.action === "instagramPreviewRenewal") {
+      const until = Math.min(expires, Date.now() + 300000);
+      return {
+        choices: [{ ...account, allowed, expires, until,
+          proof: proof(source, actor, row.revision, account, access, until) }],
+      };
+    }
+    if (input.until <= Date.now() ||
+        proof(source, actor, row.revision, account, access, input.until) !== input.proof)
+      throw changed();
+    return {
+      next: {
+        revision,
+        secret: seal(source.key, account, token),
+        snapshot: { ...saved, account, allowed, expires },
+      },
+    };
+  }
   if (saved.expires <= Date.now()) throw denied();
   const mediaIds =
     input.action === "instagramComments"

@@ -137,6 +137,8 @@ export function Instagram({
   }, [admin, desk]);
   const saved = view?.snapshot;
   const selected = view?.choices?.find((a) => a.id === choice);
+  const renewal = saved && view?.choices?.find(a => a.id === saved.account.id);
+  const renewing = !!renewal;
   const demo = view?.mode === "sample";
   const off = view?.mode === "off";
   const locked = pending || busy;
@@ -167,13 +169,15 @@ export function Instagram({
           : undefined,
       );
       setView(v);
+      if (action === "instagramRenew")
+        notify("Access renewed. Saved posts and comments kept. Remove the temporary user token and redeploy.");
       if (action === "instagramBatch")
         notify("Updated comments for " + group.length + (group.length === 1 ? " post." : " posts.") + " Check each post for coverage.");
       if (action === "instagramOlder") {
         const count = v.snapshot?.media.length ?? 0;
         move(count > media.length ? Math.floor(media.length / size) : 0);
         notify(count + " recent posts loaded. The list starts with the newest post.");
-      } else if (action !== "instagramComments" && action !== "instagramBatch") {
+      } else if (!["instagramComments", "instagramBatch", "instagramPreviewRenewal", "instagramRenew"].includes(action)) {
         move(0);
         setStation("");
       }
@@ -295,9 +299,33 @@ export function Instagram({
                 </small>
                 {saved.expires > Date.now() && saved.expires - Date.now() <= 7 * 86400000 &&
                   <small className="cloud-warn">Access expires within seven days. Plan a reconnection before {date(saved.expires)}.</small>}
-                {saved.expires <= Date.now() && <p role="alert">Access expired. Update the server credential and reconnect. Disconnecting clears this snapshot.</p>}
+                {saved.expires <= Date.now() && <p role="alert">Access expired. Saved posts and comments are still here. Disconnecting clears them.</p>}
                 {!saved.allowed && <p>Comment permission missing. Check comments in Instagram.</p>}
-                {remove ? (
+                {view.mode === "live" && !remove && (
+                  renewal ? (
+                    <div className="sv-stack">
+                      <strong>Renew @{renewal.username} · Page {renewal.page}</strong>
+                      <small>New access until {date(renewal.expires)} · {renewal.allowed ? "Media and comments" : "Media only"}</small>
+                      <small>Confirm within five minutes. Your saved posts and comments will stay here.</small>
+                      <div className="row">
+                        <button className="primary" disabled={locked}
+                          onClick={() => act("instagramRenew", {
+                            proof: renewal.proof, until: renewal.until, confirm: true,
+                          })}>Confirm renewal</button>
+                        <button disabled={locked} onClick={() => act("")}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="row">
+                      <button disabled={locked} onClick={() => act("instagramPreviewRenewal")}>
+                        Renew access
+                      </button>
+                      <small>Set a fresh user token on the server first. Review the match before saving.</small>
+                    </div>
+                  )
+                )}
+                {notice && <small role="status">{notice}</small>}
+                {renewing ? null : remove ? (
                   <>
                     <p>
                       Remove this {demo ? "sample" : desk.hosted ? "hosted" : "local"} connection and its cached media and
@@ -343,20 +371,19 @@ export function Instagram({
                     <div className="sv-actions">
                       <button disabled={locked || !index} onClick={()=>move(index-1)}>Previous</button>
                       <button disabled={locked || start + size >= media.length} onClick={()=>move(index+1)}>Next</button>
-                      {canExtend && <button disabled={locked || off || remove || saved.expires <= Date.now()}
+                      {canExtend && <button disabled={locked || off || remove || renewing || saved.expires <= Date.now()}
                         onClick={()=>act("instagramOlder")}>Load older posts</button>}
                     </div>
                   </div>
                   <small>{saved.limited ? "Limited results" : "Recent snapshot"} · Up to {windowSize} posts and 24 comments per post.
                     {canExtend && " Load older posts expands the window by 12, up to 48."}</small>
                   {saved.allowed && group.length > 0 && <div className="sv-actions">
-                    <button disabled={locked || off || remove || saved.expires <= Date.now()}
+                    <button disabled={locked || off || remove || renewing || saved.expires <= Date.now()}
                       onClick={()=>act("instagramBatch",{mediaIds:group.map(m=>m.id)})}>
                       <RefreshCw/> Sync comments on this page ({group.length})
                     </button>
                     <small>{group.filter(m=>m.checked).length} of {group.length} checked · All posts on this page update together.</small>
                   </div>}
-                  {notice && <small role="status">{notice}</small>}
                 </div>
               )}
               {desk.hosted && !off && saved.allowed && saved.expires > Date.now() && saved.media.some(m=>m.comments?.length) && (
@@ -399,7 +426,7 @@ export function Instagram({
                         )}
                         {saved.allowed && (
                           <button
-                            disabled={locked || off || remove || saved.expires <= Date.now()}
+                            disabled={locked || off || remove || renewing || saved.expires <= Date.now()}
                             onClick={() => act("instagramComments", { mediaId: m.id })}
                           >
                             {m.checked ? "Refresh comments" : "Import comments"}
@@ -414,7 +441,7 @@ export function Instagram({
                                 <p dir="auto">{c.text || "No text"}</p>
                                 <small>{date(c.date)}</small>
                                 {desk.hosted && !off && saved.allowed && saved.expires > Date.now() && canDraftIG(c.text) && (
-                                  <button type="button" disabled={locked || remove || !station}
+                                  <button type="button" disabled={locked || remove || renewing || !station}
                                     onClick={()=>compose({kind:"Reply",platform:"Instagram",station,category:"Feedback",
                                       title:"Instagram feedback",incoming:c.text,source:"",body:""})}>
                                     Draft Instagram reply

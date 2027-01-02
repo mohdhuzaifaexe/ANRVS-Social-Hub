@@ -198,3 +198,15 @@ the existing account connected. After deployment, sign in as admin and verify th
    Saved comments come from independent checks. Totals can differ from Instagram's counts.
    The overview shows warnings for known expirations within seven days. Facebook relies on
    the optional manually configured expiry date. No background sync or reminders run.
+
+### Renew a saved Instagram connection
+
+Use a fresh Facebook **User** token for the same app and linked Page. Check its actual expiry
+and granted permissions privately. Keep the app token, app ID and encryption key unchanged.
+Temporarily set ANRVS_IG_USER_TOKEN for Production and deploy the updated environment.
+As admin, open **Social accounts → Instagram → Renew access**. Confirm the username, Page,
+new expiry and comment access, then choose **Confirm renewal** within five minutes.
+The server checks the replacement again and saves it encrypted. Renewal keeps the current
+media window and comments. A normal media sync may later replace posts outside that window.
+Remove ANRVS_IG_USER_TOKEN and redeploy. Reload Social accounts and test **Sync media**.
+On a mismatch or expiry, correct the token and retry. Disconnecting erases the saved snapshot.

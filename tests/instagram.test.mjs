@@ -298,3 +298,66 @@ test("Instagram bulk sync checks every target before reading and commits all or 
   f.grant.scopes.pop();
   await assert.rejects(f.run(full, { ...batch, revision: 4 }), /changed/);
 });
+
+async function renewalFixture() {
+  const old = fixture();
+  const synced = (await old.run(await old.connect(), sync)).next;
+  const row = (await old.run(synced, comments)).next;
+  Object.assign(row.snapshot, { expires: 1, windowSize: 36, moreMedia: true });
+  const fresh = fixture();
+  fresh.source.key = old.source.key;
+  const preview = { action: "instagramPreviewRenewal", ...target, revision: row.revision };
+  return { old, row, fresh, preview };
+}
+
+test("expired Instagram renewal retains media and comments and uses the replacement after removing the temporary token", async () => {
+  const { old, row, fresh, preview } = await renewalFixture();
+  const before = structuredClone(row.snapshot);
+  await assert.rejects(old.run(row, preview), /already saved/);
+  const result = await fresh.run(row, preview);
+  assert.equal(result.next, undefined);
+  assert.equal(result.choices.length, 1);
+  assert.ok(!JSON.stringify(result).includes(fresh.source.token));
+  const { proof, until, expires } = result.choices[0];
+  const confirm = { ...preview, action: "instagramRenew", confirm: true, proof, until };
+  await assert.rejects(instagramStep(row, 9, confirm, fresh.source), /changed/);
+  await assert.rejects(fresh.run(row, { ...confirm, until: 1 }), /changed/);
+  await assert.rejects(fresh.run(row, { ...confirm, confirm: false }), /confirmation/);
+  await assert.rejects(fresh.run(row, { ...confirm, token: "client" }), /Invalid/);
+  const next = (await fresh.run(row, confirm)).next;
+  assert.deepEqual(row.snapshot, before);
+  assert.deepEqual(next.snapshot, { ...before, expires });
+  assert.equal(next.revision, row.revision + 1);
+  assert.notDeepEqual(next.secret, row.secret);
+  assert.ok(!next.secret.includes(fresh.source.token));
+  await assert.rejects(fresh.run(next, confirm), /changed/);
+  fresh.source.token = undefined;
+  await fresh.run(next, { ...comments, revision: next.revision });
+});
+
+test("Instagram renewal rejects a different app, account, Page, missing grant or changed access", async () => {
+  const { row, fresh, preview } = await renewalFixture();
+  const before = JSON.stringify(row);
+  const { proof, until } = (await fresh.run(row, preview)).choices[0];
+  const confirm = { ...preview, action: "instagramRenew", confirm: true, proof, until };
+  const other = fixture();
+  other.source.key = fresh.source.key;
+  other.grant.expires_at = fresh.grant.expires_at;
+  await assert.rejects(other.run(row, confirm), /changed/);
+  for (const [object, field, replacement] of [
+    [fresh.account, "id", "701"],
+    [fresh.account, "username", "other"],
+    [fresh.pages["me/accounts"].data[0], "id", "501"],
+    [fresh.grant, "app_id", "102"],
+    [fresh.grant, "user_id", "202"],
+    [fresh.grant, "scopes", fresh.grant.scopes.slice(0, -1)],
+    [fresh.grant, "expires_at", 1],
+    [fresh.source, "token", undefined],
+  ]) {
+    const prior = object[field];
+    object[field] = replacement;
+    await assert.rejects(fresh.run(row, confirm));
+    object[field] = prior;
+  }
+  assert.equal(JSON.stringify(row), before);
+});
